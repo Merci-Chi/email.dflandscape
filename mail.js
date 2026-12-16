@@ -2,7 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.16.2'
+import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.16.3'
 import { createDraftBackup } from './draft-backup.js?v=20261215-hostinger-v4'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
@@ -2152,13 +2152,6 @@ function replySubject(subject=''){
 function forwardSubject(subject=''){
   return /^fwd:/i.test(subject)?subject:`Fwd: ${subject||'(No subject)'}`
 }
-function quotedText(message){
-  const original=plainEmail(message).trim()
-  const date=formatFullDate(message.date)
-  const header=`\n\nOn ${date||'an earlier date'}, ${message.from||message.sender||'the sender'} wrote:\n`
-  if(!original)return header
-  return header+original.split('\n').map(line=>`> ${line}`).join('\n')
-}
 function cleanAddressList(value=''){
   return String(value).split(',').map(v=>v.trim()).filter(Boolean)
 }
@@ -2168,7 +2161,7 @@ function openReplyComposer(message){
     from:mailbox,
     to:message.replyTo||message.from||'',
     subject:replySubject(message.subject),
-    body:quotedText(message)
+    body:'' // Reply with only the user's new text; keep the received message in the mailbox.
   })
 }
 function openReplyAllComposer(message){
@@ -2182,7 +2175,7 @@ function openReplyAllComposer(message){
     to:sender,
     cc:[...new Set(ccCandidates)].join(', '),
     subject:replySubject(message.subject),
-    body:quotedText(message)
+    body:'' // Reply with only the user's new text; keep the received message in the mailbox.
   })
 }
 async function openForwardComposer(message){

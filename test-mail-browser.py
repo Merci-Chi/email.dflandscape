@@ -32,7 +32,7 @@ def route_ext(route):
    if b.get('sort')=='oldest': rows.reverse()
    if b.get('query'): rows=rows[:2]
    data={'messages':rows,'hasMore':page==0 and not b.get('query')}
-  elif a=='get': data={'uid':b['uid'],'from':'sender@example.com','sender':'Example sender','to':b['mailbox_email'],'subject':'Test','date':'2026-12-16T14:00:00','body':'Hello\n\nPlain text!','html':'<style>body {display:none}</style><div style="position:fixed;color:green" onclick="alert(1)">Hello <b>HTML</b></div><table width="900"><tr><td>Wide table</td></tr></table><img src="https://tracking.invalid/x" alt="Remote image"><script>parent.document.body.innerHTML="BAD"</script>','attachments':[],'seen':True}
+  elif a=='get': data={'uid':b['uid'],'from':'sender@example.com','sender':'Example sender','to':b['mailbox_email'],'cc':'other@example.com','subject':'Test','date':'2026-12-16T14:00:00','body':'Hello\n\nPlain text!','html':'<style>body {display:none}</style><div style="position:fixed;color:green" onclick="alert(1)">Hello <b>HTML</b></div><table width="900"><tr><td>Wide table</td></tr></table><img src="https://tracking.invalid/x" alt="Remote image"><script>parent.document.body.innerHTML="BAD"</script>','attachments':[],'seen':True}
   elif a=='counts' or a=='all_counts': data={'Inbox':0}
   elif a=='sync_draft': data={'status':'synced','versionId':'mock'}
   elif a=='send': data={'ok':True,'status':'accepted','attemptId':b.get('attempt_id'),'sentSaved':True}
@@ -86,9 +86,27 @@ with sync_playwright() as p:
    assert page.locator('#deleteMessageBtn').is_visible()
    page.locator('#readerMoreBtn').click()
    page.screenshot(path='/tmp/dfl-reader-desktop.png')
+  # An HTML-only estimate may contain thousands of whitespace lines; never paste
+  # original received content into Reply or Reply all.
+  page.locator('#replyAllMessageBtn').click()
+  page.wait_for_selector('#composeModal:not(.hidden)')
+  assert page.locator('#composeBody').input_value()==''
+  assert page.locator('#composeTo').input_value()=='sender@example.com'
+  assert page.locator('#composeCc').input_value()=='other@example.com'
+  assert page.locator('#composeSubject').input_value()=='Re: Test'
+  page.locator('#composeDeleteDraftBtn').click()
+  page.wait_for_selector('#composeModal',state='hidden')
+  page.locator('#forwardMessageBtn').click()
+  page.wait_for_selector('#composeModal:not(.hidden)')
+  assert 'Forwarded message' in page.locator('#composeBody').input_value()
+  assert 'Plain text!' in page.locator('#composeBody').input_value()
+  page.locator('#composeDeleteDraftBtn').click()
+  page.wait_for_selector('#composeModal',state='hidden')
   page.locator('#replyMessageBtn').click()
   page.wait_for_selector('#composeModal:not(.hidden)')
   assert page.locator('#composeBody').is_visible()
+  assert page.locator('#composeBody').input_value()==''
+  assert page.locator('#composeSubject').input_value()=='Re: Test'
   assert page.locator('#composeTo').input_value()=='sender@example.com'
   page.locator('#composeBody').fill('Undo test')
   page.locator('#composeForm button[type=submit]').click()
@@ -101,6 +119,6 @@ with sync_playwright() as p:
   page.locator('#composeSaveDraftBtn').click()
   page.wait_for_selector('#composeModal',state='hidden')
   assert not errors,errors
-  print('PASS', size,'pagination, sanitization, Reply, Undo Send, Save draft',flush=True)
+  print('PASS', size,'pagination, sanitization, blank Reply and Reply all, Forward, Undo Send, Save draft',flush=True)
   context.close()
  browser.close()
