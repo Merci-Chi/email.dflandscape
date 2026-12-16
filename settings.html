@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="dfl-app-version" content="2026.12.16.1">
   <meta name="theme-color" content="#0f2617">
   <title>Settings | Desert Forest Landscape Email</title>
   <link rel="icon" type="image/png" sizes="16x16" href="/favicons/favicon-16x16.png?v=20261008-email-1">
@@ -11,13 +12,13 @@
   <link rel="shortcut icon" type="image/x-icon" href="/favicons/favicon.ico?v=20261008-email-1">
   <link rel="apple-touch-icon" sizes="180x180" href="/favicons/apple-touch-icon.png?v=20261008-email-1">
   <link rel="manifest" href="/manifest.json?v=20261008-email-1">
-  <link rel="stylesheet" href="styles.css?v=no-stale-pages-1">
+  <link rel="stylesheet" href="styles.css?v=2026.12.16.1">
 </head>
 <body class="account-page">
   <header class="topbar">
     <div class="topbar-left">
       <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open menu" aria-controls="mailSidebar" aria-expanded="false">
-        <span></span><span></span><span></span>
+        <span></span><span></span><span></span><b class="phone-label">Menu</b>
       </button>
       <img class="topbar-main-logo" src="https://raw.githubusercontent.com/Merci-Chi/DFLandscape/main/images/logo.png" alt="Desert Forest Landscape logo">
       <a class="topbar-brand" href="https://dflandscape.com" aria-label="Desert Forest Landscape home">
@@ -41,7 +42,7 @@
     <aside class="sidebar" id="mailSidebar" aria-label="Mailbox navigation">
       <div class="mobile-sidebar-head">
         <strong>Menu</strong>
-        <button class="mobile-menu-close" id="mobileMenuClose" type="button" aria-label="Close menu">×</button>
+        <button class="mobile-menu-close" id="mobileMenuClose" type="button" aria-label="Close menu">× <span class="phone-label">Close</span></button>
       </div>
       <a class="compose" href="mail.html" style="text-decoration:none">
         <span class="btn-icon" aria-hidden="true">
@@ -126,10 +127,10 @@
             <label><input type="checkbox" id="signatureDefaultReply"> Default for replies and forwards</label>
           </div>
           <div class="signature-toolbar" role="toolbar" aria-label="Signature formatting">
-            <button type="button" data-sig-cmd="bold" title="Bold"><b>B</b></button>
-            <button type="button" data-sig-cmd="italic" title="Italic"><i>I</i></button>
-            <button type="button" data-sig-cmd="underline" title="Underline"><u>U</u></button>
-            <button type="button" data-sig-cmd="insertUnorderedList" title="Bulleted list">☷</button>
+            <button type="button" data-sig-cmd="bold" title="Bold"><b>B</b> <span class="phone-label">Bold</span></button>
+            <button type="button" data-sig-cmd="italic" title="Italic"><i>I</i> <span class="phone-label">Italic</span></button>
+            <button type="button" data-sig-cmd="underline" title="Underline"><u>U</u> <span class="phone-label">Underline</span></button>
+            <button type="button" data-sig-cmd="insertUnorderedList" title="Bulleted list">☷ <span class="phone-label">Bulleted list</span></button>
             <label>Text color <input type="color" id="sigTextColor" value="#224d35"></label>
             <label>Font size <select id="sigFontSize"><option value="3">Normal</option><option value="2">Small</option><option value="4">Large</option><option value="5">Extra large</option></select></label>
             <button type="button" id="signatureAddLink">Link</button>
@@ -200,7 +201,8 @@
     </div>
   </main>
 
-  <script type="module" src="account-pages.js?v=no-stale-pages-1"></script>
-  <script src="update-manager.js?v=no-stale-pages-1" defer></script>
+  <script type="module" src="account-pages.js?v=2026.12.16.1"></script>
+  <script src="update-manager.js?v=2026.12.16.1" defer></script>
 </body>
 </html>
+

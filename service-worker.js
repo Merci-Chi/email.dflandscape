@@ -1,9 +1,11 @@
-const CACHE_NAME = 'dfl-email-friendly-errors-20261215-v7'
+const CACHE_NAME = 'dfl-email-2026.12.16.1'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',
   '/mail.js',
   '/draft-backup.js',
+  '/email-renderer.js',
+  '/update-manager.js',
   '/account-pages.js',
   '/manifest.json',
   '/favicons/android-chrome-192x192.png',
@@ -19,7 +21,7 @@ self.addEventListener('install', event => {
         if (response.ok) await cache.put(url, response.clone())
       } catch {}
     }))
-    await self.skipWaiting()
+    // Wait until all old clients close or the user elects to update.
   })())
 })
 
@@ -41,6 +43,7 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
+  if (url.pathname === '/version.json') return // Network-only: offline is never a new release.
 
   if (request.mode === 'navigate' || request.destination === 'document' || /\.html$/.test(url.pathname)) {
     event.respondWith((async () => {
@@ -68,11 +71,11 @@ self.addEventListener('fetch', event => {
     try {
       const response = await fetch(new Request(request, { cache: 'no-store' }))
       if (response && response.ok) {
-        cache.put(url.pathname, response.clone()).catch(() => {})
+        cache.put(request, response.clone()).catch(() => {})
       }
       return response
     } catch (error) {
-      const cached = await cache.match(request) || await cache.match(url.pathname)
+      const cached = await cache.match(request)
       if (cached) return cached
       throw error
     }

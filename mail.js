@@ -2,6 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.16.1'
 import { createDraftBackup } from './draft-backup.js?v=20261215-hostinger-v4'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
@@ -11,6 +12,9 @@ if(!session?.user){location.replace('index.html');throw new Error('Not authentic
 
 let accounts=[],activeAccount=null,activeFolder='Inbox',activeMessageId=null,currentMessages=[],activeMessage=null
 let allInboxesMode=true
+let viewLoadedKey='', activeListRequest=0, listScrollByView=new Map(), readerRequest=0, mailboxPages={}
+let conversationView=localStorage.getItem('dfl_conversations_v1:'+session.user.id)==='true'
+const dateCompare=(a,b)=>((Date.parse(a.date)||0)-(Date.parse(b.date)||0))*(mailSort?.value==='oldest'?1:-1)
 const combinedFolder=()=>activeFolder==='Inbox'||activeFolder==='Sent'
 const combinedFolderActive=()=>combinedFolder()&&allInboxesMode
 const folderHeading=()=>combinedFolderActive()?(activeFolder==='Sent'?'All sent':'All inboxes'):(activeFolder==='Junk'?'Spam':activeFolder)
@@ -21,12 +25,12 @@ function sessionMailboxCacheKey(mailbox=activeAccount?.email,folder=activeFolder
   return mailbox?`${mailbox}|${folder}|${mailSort?.value||'newest'}`:''
 }
 function saveSessionMailboxCache(){
-  if(!activeAccount||(searchInput?.value||'').trim())return
+  if(!activeAccount||(searchInput?.value||'').trim()||viewLoadedKey!==listViewKey())return
   const key=sessionMailboxCacheKey()
   if(!key)return
   sessionMailboxCache.set(key,{
     messages:currentMessages.map(message=>({...message})),
-    hasMore:mailHasMore
+    hasMore:mailHasMore, page:mailPage, cursor:mailboxPages
   })
 }
 function restoreSessionMailboxCache(){
@@ -35,7 +39,9 @@ function restoreSessionMailboxCache(){
   if(!cached)return false
   currentMessages=(cached.messages||[]).map(message=>({...message}))
   mailHasMore=cached.hasMore===true
-  mailPage=1
+  mailPage=cached.page||1
+  mailboxPages=cached.cursor||{}
+  viewLoadedKey=listViewKey()
   return true
 }
 function updateOpenMessageUrl(mailbox='',folder='',uid=''){
@@ -59,7 +65,7 @@ function saveOpenMessage(){
   if(!activeMessageId)return
   const row=findMessage(activeMessageId)
   const mailbox=activeMessage?.mailbox_email||row?.mailbox_email||activeAccount?.email||''
-  const uid=activeMessage?.uid||row?.uid||activeMessageId
+  const uid=activeMessage?.uid||row?.uid||messageUid(activeMessageId)
   updateOpenMessageUrl(
     mailbox,
     activeMessage?.sourceFolder||row?.sourceFolder||activeFolder,
@@ -87,8 +93,7 @@ function getSavedOpenMessage(){
   return mailbox||folder||uid||viewFolder?{mailbox,folder,uid,viewFolder,viewMailbox,viewCombined}:null
 }
 let selectedIds=new Set(),selectionMode=false,longPressTimer=null
-let mailPage=0,mailPageSize=20,mailHasMore=false,mailLoading=false,searchTimer=null,pendingMailReload=false
-let fullSearchMessages=[],fullSearchKey='',fullSearchPromise=null,searchRequestId=0
+let mailPage=0,mailPageSize=20,mailHasMore=false,mailLoading=false,searchTimer=null
 const accountList=document.getElementById('accountList'),mailboxHeading=document.getElementById('mailboxHeading'),mailboxAddress=document.getElementById('mailboxAddress')
 const messageList=document.getElementById('messageList'),readerPanel=document.getElementById('readerPanel'),searchInput=document.getElementById('searchInput'),mailFilter=document.getElementById('mailFilter'),mailSort=document.getElementById('mailSort'),loadMoreWrap=document.getElementById('loadMoreWrap'),loadMoreBtn=document.getElementById('loadMoreBtn'),pullRefreshIndicator=document.getElementById('pullRefreshIndicator'),composeModal=document.getElementById('composeModal'),composeFrom=document.getElementById('composeFrom')
 const composeTo=document.getElementById('composeTo'),composeCc=document.getElementById('composeCc'),composeBcc=document.getElementById('composeBcc'),composeSubject=document.getElementById('composeSubject'),composeBody=document.getElementById('composeBody'),composeDraftNote=document.getElementById('composeDraftNote')
@@ -97,6 +102,7 @@ let composeAttachments=[]
 let composeDirty=false,draftSaveTimer=null,composeOpenedFromDraft=false,composeMailboxBeforeChange=''
 let composeDraftRecord=null,restoringDraft=false,attachmentReads=0,activeSendingDraftId=null,composeLocalSaved=false,composeRequiresReview=false,sendInProgress=false,sendPreparing=false,providerDraftsMode=false,showDeletedDrafts=false
 let draftRows=[],draftListRequest=0,draftSyncTimer=null
+window.dflCanApplyUpdate=()=>!sendPreparing&&!sendInProgress&&!attachmentReads&&!pendingUndoPayload&&composeModal?.classList.contains('hidden')&&!readerPanel?.classList.contains('mobile-open')&&emailFullscreenModal?.classList.contains('hidden')&&attachmentPreviewModal?.classList.contains('hidden')
 const providerDraftQueue=new Map(),providerDraftAck=new Map()
 let providerMirrorsRunning=false,providerSentRunning=false,providerMirrorTimer=null
 function mirrorKey(row){return row.mailbox_email+'|'+row.draft_id}
@@ -171,14 +177,9 @@ const networkBanner=document.getElementById('networkBanner')
 const emailFullscreenModal=document.getElementById('emailFullscreenModal'),emailFullscreenBody=document.getElementById('emailFullscreenBody'),closeEmailFullscreenBtn=document.getElementById('closeEmailFullscreen')
 const NOTIFY_ENABLED_KEY='dfl_email_notifications_enabled',NOTIFY_SOUND_KEY='dfl_email_notification_sound',NOTIFY_NEVER_ASK_KEY='dfl_email_notifications_never_ask'
 const notificationTopbarBtn=document.getElementById('notificationTopbarBtn'),notificationTopbarLabel=document.getElementById('notificationTopbarLabel'),notificationPrompt=document.getElementById('notificationPrompt'),notificationPromptEnable=document.getElementById('notificationPromptEnable'),notificationPromptLater=document.getElementById('notificationPromptLater'),notificationPromptNever=document.getElementById('notificationPromptNever')
+let backgroundMailRunning=false
 let backgroundCheckTimer=null,mailRules=[],snoozedMessageKeys=new Set(),pendingUndoTimer=null,pendingUndoCountdownTimer=null,pendingUndoPayload=null,sendToastHideTimer=null
 
-function normalizeThreadSubject(subject=''){
-  return String(subject||'(No subject)')
-    .replace(/^\s*((re|fwd?|fw):\s*)+/i,'')
-    .trim()
-    .toLowerCase()
-}
 function snoozedKey(mailbox,folder,uid){
   return `${mailbox}|${folder}|${uid}`
 }
@@ -636,7 +637,7 @@ async function callMailFunction(payload){
 
   const controller=new AbortController()
   const slowAction=['get','get_attachment','send','move','delete','archive'].includes(String(payload?.action||''))
-  const timeoutMs=['send','sync_draft','sync_sent'].includes(payload?.action)?120000:(payload?.action==='list'&&['Sent','Drafts'].includes(payload?.folder)?65000:(slowAction?20000:10000))
+  const timeoutMs=['send','sync_draft','sync_sent'].includes(payload?.action)?120000:(payload?.action==='list'?(['Sent','Drafts'].includes(payload?.folder)?65000:30000):(slowAction?30000:10000))
   const timer=setTimeout(()=>controller.abort(),timeoutMs)
 
   try{
@@ -668,7 +669,7 @@ async function callMailFunction(payload){
 }
 
 function mailboxSnapshotKey(mailbox,folder){
-  return `dfl_mail_snapshot_v1:${session.user.id}:${mailbox}:${folder}`
+  return `dfl_mail_snapshot_v2:${session.user.id}:${combinedFolderActive()?'ALL':mailbox}:${folder}:${mailSort?.value||'newest'}`
 }
 function getMailboxSnapshot(mailbox=activeAccount?.email,folder=activeFolder){
   if(!mailbox)return null
@@ -686,6 +687,8 @@ function saveMailboxSnapshot(){
     localStorage.setItem(mailboxSnapshotKey(activeAccount.email,activeFolder),JSON.stringify({
       messages:currentMessages,
       hasMore:mailHasMore,
+      page:mailPage,
+      cursor:mailboxPages,
       savedAt:new Date().toISOString()
     }))
   }catch{}
@@ -695,6 +698,9 @@ function restoreMailboxSnapshot(){
   if(!cached)return false
   currentMessages=cached.messages
   mailHasMore=cached.hasMore===true
+  mailPage=cached.page||1
+  mailboxPages=cached.cursor||{}
+  viewLoadedKey=listViewKey()
   renderMessages()
   updateLoadMore()
   return true
@@ -721,7 +727,7 @@ function renderMessageListSkeleton(count){
 function renderReaderSkeleton(){
   if(!readerPanel)return
   readerPanel.innerHTML=`
-    <article class="reader reader-rich reader-skeleton" aria-hidden="true">
+    <article class="reader reader-rich reader-skeleton"><button class="mobile-reader-back" id="mobileReaderBack" type="button">← Back to ${esc(folderHeading())}</button>
       <div class="reader-skeleton-actions">
         <span></span><span></span><span></span><span></span>
       </div>
@@ -735,7 +741,8 @@ function renderReaderSkeleton(){
       <div class="mail-skeleton-line reader-skeleton-body short"></div>
     </article>
   `
-  if(window.matchMedia('(max-width:900px)').matches)readerPanel.classList.add('mobile-open')
+  document.getElementById('mobileReaderBack')?.addEventListener('click',closeMobileReader)
+  if((window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))readerPanel.classList.add('mobile-open')
 }
 function updateNetworkBanner(){
   if(!networkBanner)return
@@ -946,7 +953,9 @@ async function refreshUnreadBadge(){
   }catch{}
 }
 async function checkForNewMail(){
-  if(!navigator.onLine||!accounts.length)return
+  if(!navigator.onLine||!accounts.length||backgroundMailRunning||mailLoading||document.hidden)return
+  backgroundMailRunning=true
+  try{
   for(const account of accounts){
     try{
       const result=await callMailFunction({
@@ -972,7 +981,7 @@ async function checkForNewMail(){
           await showMailNotification(account.email,newlyArrived[0],Math.max(0,newlyArrived.length-1))
           if(activeFolder==='Inbox'&&!(searchInput?.value||'').trim()){
             if(allInboxesMode||activeAccount?.email===account.email){
-              await loadMessages({reset:true,force:true})
+              if(mailPage<=1&&!mailLoading)await loadMessages({reset:true,force:true})
             }
           }
         }
@@ -981,6 +990,7 @@ async function checkForNewMail(){
     }catch{}
   }
   await refreshUnreadBadge()
+  }finally{backgroundMailRunning=false}
 }
 function startBackgroundMailChecks(){
   clearInterval(backgroundCheckTimer)
@@ -1009,21 +1019,11 @@ async function applyLaunchTarget(){
 
   let selectedLoad=null
   if(uid&&activeAccount){
-    activeMessageId=uid
-    renderReaderSkeleton()
     selectedLoad=loadMessage(uid,{sourceFolderOverride:folder,mailboxOverride:mailbox})
   }
-
   const mailboxLoad=activeAccount?loadMessages({reset:true}):null
   await Promise.allSettled([selectedLoad,mailboxLoad].filter(Boolean))
 
-  if(uid&&activeAccount&&activeMessage&&String(activeMessage.uid)===String(uid)){
-    loadThreadConversation(activeMessage).then(threadMessages=>{
-      if(String(activeMessageId)===String(uid)&&threadMessages.length>1){
-        renderLoadedMessage(activeMessage,threadMessages,{preserveScroll:true})
-      }
-    }).catch(()=>{})
-  }
 }
 
 async function loadAdminVisibility(){
@@ -1134,240 +1134,88 @@ function renderAccounts(){
     // display stale rows cached from an earlier bad sync.
     const switchedKey=sessionMailboxCacheKey(activeAccount?.email,'Inbox')
     if(switchedKey)sessionMailboxCache.delete(switchedKey)
-    await loadMessages({reset:true,force:true})
-
     renderReader()
     closeMobileMenu()
+    await loadMessages({reset:true,force:true})
   })
 }
-function clearFullSearchCache(){
-  fullSearchMessages=[]
-  fullSearchKey=''
-  fullSearchPromise=null
+function clearFullSearchCache(){ activeListRequest++; mailLoading=false }
+function listViewKey(){
+  return [combinedFolderActive()?'ALL':activeAccount?.email,activeFolder,mailSort?.value||'newest',(searchInput?.value||'').trim(),providerDraftsMode?'provider':''].join('|')
 }
-// Fetch Sent separately for each authorized mailbox. The Edge Function checks
-// access to each mailbox; client-side aggregation never grants permissions.
-async function loadAuthorizedSent({query='',pageSize=100}={}){
-  if(!accounts.length)return []
-  const results=await Promise.all(accounts.map(async account=>{
-    const result=await callMailFunction({
-      action:'list',folder:'Sent',mailbox_email:account.email,
-      query,page:0,page_size:pageSize,sort:mailSort?.value||'newest'
-    })
-    const rows=Array.isArray(result)?result:(result?.messages||[])
-    return rows.map(message=>({...message,mailbox_email:account.email,sourceFolder:'Sent'}))
-  }))
-  const all=results.flat()
-  const newest=(mailSort?.value||'newest')!=='oldest'
-  all.sort((a,b)=>{
-    const diff=new Date(b.date||0).getTime()-new Date(a.date||0).getTime()
-    return newest?diff:-diff
-  })
-  return all
-}
-
-async function loadFullMailboxHeaders(){
-  if(!activeAccount)return []
-
-  const query=(searchInput?.value||'').trim()
-  const key=combinedFolderActive()
-    ?`ALL|${activeFolder}|${mailSort?.value||'newest'}|${query}`
-    :`${activeAccount.email}|${activeFolder}|${mailSort?.value||'newest'}|${query}`
-
-  if(fullSearchKey===key&&fullSearchMessages.length)return fullSearchMessages
-  if(fullSearchKey===key&&fullSearchPromise)return fullSearchPromise
-
-  fullSearchKey=key
-  fullSearchPromise=(async()=>{
-    if(activeFolder==='Sent'&&allInboxesMode){
-      return loadAuthorizedSent({query,pageSize:100})
-    }
-    if(activeFolder==='Inbox'&&allInboxesMode){
-      const result=await callMailFunction({
-        action:'all_inboxes',
-        query,
-        page:0,
-        page_size:100,
-        sort:mailSort?.value||'newest'
-      })
-      return Array.isArray(result)?result:(result?.messages||[])
-    }
-
-    const result=await callMailFunction({
-      action:'list',
-      folder:activeFolder,
-      mailbox_email:activeAccount.email,
-      query,
-      page:0,
-      page_size:100,
-      sort:mailSort?.value||'newest'
-    })
-
-    const rows=Array.isArray(result)?result:(result?.messages||[])
-    return rows.map(message=>({
-      ...message,
-      mailbox_email:message.mailbox_email||activeAccount.email
+function actualFolder(folder){return folder==='Starred'?'Inbox':folder}
+function identity(mailbox,folder,uid){return [String(mailbox||''),actualFolder(folder||'Inbox'),String(uid||'')].map(encodeURIComponent).join('|')}
+function decodeIdentity(value){const parts=String(value||'').split('|');return parts.length===3?parts.map(decodeURIComponent):null}
+async function fetchListPage({folder,mailbox,combined,query,sort,reset}){
+  const sources=combined?accounts.map(a=>a.email):[mailbox]
+  const cursor=reset?{}:{...mailboxPages}, rows=[]
+  let successes=0,failures=0
+  const pending=sources.filter(email=>cursor[email]?.more!==false)
+  // Limit parallel IMAP sessions. Each mailbox remains individually authorized.
+  for(let i=0;i<pending.length;i+=2){
+    const batch=pending.slice(i,i+2)
+    const results=await Promise.allSettled(batch.map(async email=>{
+      const page=cursor[email]?.page||0
+      const result=await callMailFunction({action:'list',folder,mailbox_email:email,query,page,page_size:mailPageSize,sort})
+      const messages=Array.isArray(result)?result:(result?.messages||[])
+      return {messages:messages.map(m=>({...m,mailbox_email:email,sourceFolder:actualFolder(m.sourceFolder||folder)})),hasMore:Array.isArray(result)?messages.length===mailPageSize:result?.hasMore===true,page}
     }))
-  })()
-
-  try{
-    fullSearchMessages=await fullSearchPromise
-    return fullSearchMessages
-  }finally{
-    fullSearchPromise=null
+    results.forEach((result,index)=>{
+      if(result.status==='fulfilled'){successes++;rows.push(...result.value.messages);cursor[batch[index]]={page:result.value.page+1,more:result.value.hasMore}}
+      else {failures++;cursor[batch[index]]={page:cursor[batch[index]]?.page||0,more:true}}
+    })
   }
+  if(failures&&!successes)throw new Error('Mailboxes could not be refreshed. Please retry.')
+  return {rows,cursor,failures,hasMore:pending.some(email=>cursor[email]?.more!==false)}
 }
-
 async function loadMessages({reset=true,force=false}={}){
   if(!activeAccount)return
-  if(activeFolder==='Drafts'&&!providerDraftsMode)return renderSavedDraftList()
-
-  const query=(searchInput?.value||'').trim()
-  const requestId=++searchRequestId
-
-  if(query){
-    if(reset){
-      const previousCount=currentMessages.length||getMailboxSnapshot()?.messages?.length||0
-      selectedIds.clear()
-      selectionMode=false
-      renderMessageListSkeleton(previousCount)
-    }
-
-    try{
-      const all=await loadFullMailboxHeaders()
-      if(requestId!==searchRequestId)return
-      currentMessages=all
-      mailHasMore=false
-      await loadSnoozedState()
-      renderMessages()
-      updateLoadMore()
-      updateNetworkBanner()
-    }catch(e){
-      if(requestId!==searchRequestId)return
-      messageList.innerHTML=`<div class="empty-reader" style="height:220px"><strong>Unable to search mail</strong><span>${esc(e.message)}</span></div>`
-    }
-    return
+  if(activeFolder==='Drafts'&&!providerDraftsMode){activeListRequest++;mailLoading=false;mailHasMore=false;viewLoadedKey='';return renderSavedDraftList()}
+  if(!reset&&(mailLoading||!mailHasMore))return
+  const scope=listViewKey(), request=++activeListRequest
+  const folder=activeFolder, mailbox=activeAccount.email, combined=combinedFolderActive(), query=(searchInput?.value||'').trim(), sort=mailSort?.value||'newest'
+  const currentScope=viewLoadedKey===scope
+  const position=isMobileMenuMode()?window.scrollY:messageList.scrollTop
+  if(reset&&!currentScope){
+    if(viewLoadedKey)listScrollByView.set(viewLoadedKey,position)
+    selectedIds.clear();selectionMode=false;currentMessages=[];mailPage=0;mailHasMore=false;mailboxPages={}
+    if(!query&&(restoreSessionMailboxCache()||restoreMailboxSnapshot())){renderMessages();updateLoadMore()}
+    else renderMessageListSkeleton()
   }
-
-  if(mailLoading){
-    if(reset)pendingMailReload=true
-    return
-  }
-
-  if(reset&&!force&&activeFolder!=='Sent'&&restoreSessionMailboxCache()){
-    mailboxHeading.textContent=folderHeading()
-    mailboxAddress.textContent=folderAddress()
-    await loadSnoozedState()
-    renderMessages()
-    updateLoadMore()
-    updateNetworkBanner()
-    loadUnreadCount()
-    return
-  }
-
+  mailboxHeading.textContent=folderHeading();mailboxAddress.textContent=folderAddress()
+  const wantedPage=reset?0:mailPage
   mailLoading=true
-
-  if(reset){
-    mailPage=0
-    const previousSnapshot=getMailboxSnapshot()
-    const previousCount=previousSnapshot?.messages?.length||0
-    currentMessages=[]
-    selectedIds.clear()
-    selectionMode=false
-    renderMessageListSkeleton(previousCount)
-  }
-
-  mailboxHeading.textContent=folderHeading()
-  mailboxAddress.textContent=folderAddress()
-
-  if(loadMoreBtn){
-    loadMoreBtn.disabled=true
-    loadMoreBtn.textContent=reset?'Loading…':'Loading more…'
-  }
-
+  if(loadMoreBtn){loadMoreBtn.disabled=true;loadMoreBtn.textContent=reset?'Refreshing…':'Loading more…'}
   try{
-    let pageMessages=[]
-
-    if(activeFolder==='Sent'&&allInboxesMode){
-      pageMessages=await loadAuthorizedSent({pageSize:100})
-      mailHasMore=false
-    }else if(activeFolder==='Inbox'&&allInboxesMode){
-      const result=await callMailFunction({
-        action:'all_inboxes',
-        query:'',
-        page:0,
-        page_size:mailPageSize,
-        sort:mailSort?.value||'newest'
-      })
-      pageMessages=Array.isArray(result)?result:(result?.messages||[])
-      mailHasMore=!Array.isArray(result)&&result?.hasMore===true
-    }else{
-      const result=await callMailFunction({
-        action:'list',
-        folder:activeFolder,
-        mailbox_email:activeAccount.email,
-        query:'',
-        page:0,
-        page_size:mailPageSize,
-        sort:mailSort?.value||'newest'
-      })
-
-      const rows=Array.isArray(result)?result:(result?.messages||[])
-      mailHasMore=!Array.isArray(result)&&result?.hasMore===true
-      pageMessages=rows.map(message=>({
-        ...message,
-        mailbox_email:activeAccount.email
-      }))
-    }
-
-    currentMessages=pageMessages
-    mailPage=1
+    const result=await fetchListPage({folder,mailbox,combined,query,sort,reset})
+    if(request!==activeListRequest||scope!==listViewKey())return
+    const previous=new Map((reset?[]:currentMessages).map(m=>[messageKey(m),m]))
+    // Reset pages on explicit refresh; Load more merges by mailbox/folder/UID.
+    for(const row of result.rows)previous.set(messageKey(row),row)
+    currentMessages=[...previous.values()].sort(dateCompare)
+    mailPage=wantedPage+1;mailboxPages=result.cursor;mailHasMore=result.hasMore;viewLoadedKey=scope
     await loadSnoozedState()
-    renderMessages()
-    updateLoadMore()
-    if(reset)saveMailboxSnapshot()
-    updateNetworkBanner()
-    await loadUnreadCount()
-  }catch(e){
-    if(reset){
-      const restored=restoreMailboxSnapshot()
-      if(!restored)messageList.innerHTML=`<div class="empty-reader" style="height:220px"><strong>Unable to load mail</strong><span>${esc(e.message)}</span></div>`
-      updateNetworkBanner()
-      if(restored&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Showing saved mail. '+readableMailError(e).message}
-    }else{
-      alert(e.message||'Unable to load more mail.')
-    }
+    if(request!==activeListRequest||scope!==listViewKey())return
+    renderMessages();updateLoadMore();saveMailboxSnapshot();updateNetworkBanner()
+    if(result.failures&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Some mailboxes are unavailable. Load more or refresh to retry.'}
+    if(reset){const restore=currentScope?position:(listScrollByView.get(scope)||0);requestAnimationFrame(()=>{if(scope!==listViewKey())return;if(isMobileMenuMode())window.scrollTo(0,restore);else messageList.scrollTop=restore})}
+    void loadUnreadCount()
+  }catch(error){
+    if(request!==activeListRequest||scope!==listViewKey())return
+    if(!currentMessages.length&&!query&&!restoreMailboxSnapshot())messageList.innerHTML=`<div class="empty-reader" style="height:220px"><strong>Unable to load mail</strong><span>${esc(error.message||'Try refreshing.')}</span></div>`
+    if(networkBanner){networkBanner.hidden=false;networkBanner.textContent=(currentMessages.length?'Showing saved mail. ':'')+(error.message||'Try refreshing.')}
   }finally{
-    mailLoading=false
-    if(loadMoreBtn){
-      loadMoreBtn.disabled=false
-      loadMoreBtn.textContent='Load more'
-    }
-    if(pendingMailReload){
-      pendingMailReload=false
-      queueMicrotask(()=>loadMessages({reset:true,force:true}))
-    }
+    if(request===activeListRequest){mailLoading=false;if(loadMoreBtn){loadMoreBtn.disabled=false;loadMoreBtn.textContent='Load more emails'}updateLoadMore()}
   }
 }
 function updateLoadMore(){
-  if(loadMoreWrap)loadMoreWrap.hidden=true
+  if(loadMoreWrap)loadMoreWrap.hidden=!mailHasMore||(activeFolder==='Drafts'&&!providerDraftsMode)
 }
-function messageMatchesSearch(message){
-  const raw=(searchInput?.value||'').trim()
-  if(!raw)return true
-  const q=raw.toLowerCase()
-  return [
-    message.sender,
-    message.from,
-    message.to,
-    message.cc,
-    message.subject
-  ].some(value=>String(value||'').toLowerCase().includes(q))
-}
+
 function filteredMessages(){
   const filter=mailFilter?.value||'all'
   return currentMessages.filter(m=>{
-    if(!messageMatchesSearch(m))return false
+    // Server-side TEXT search can match the message body even when headers do not.
     if(activeFolder==='Starred'&&m.flagged!==true)return false
     if(snoozedMessageKeys.has(snoozedKey(m.mailbox_email||activeAccount?.email||'',m.sourceFolder||activeFolder,m.uid)))return false
     if(filter==='unread'&&m.seen!==false)return false
@@ -1406,17 +1254,20 @@ function searchMatchLabel(message){
 }
 function groupedMessages(){
   const msgs=filteredMessages()
+  if(!conversationView)return msgs.map(message=>({latest:message,messages:[message],count:1})).sort((a,b)=>dateCompare(a.latest,b.latest))
   const groups=new Map()
   for(const message of msgs){
-    const key=`${message.mailbox_email||activeAccount?.email||''}|${normalizeThreadSubject(message.subject)}`
+    const refs=String(message.references||message.inReplyTo||'').match(/<[^<>]+>/g)||[]
+    const key=(message.mailbox_email||activeAccount?.email||'')+'|'+(refs[0]||message.messageId||messageKey(message))
     if(!groups.has(key))groups.set(key,[])
     groups.get(key).push(message)
   }
   return [...groups.values()].map(thread=>{
-    thread.sort((a,b)=>new Date(b.date||0)-new Date(a.date||0))
+    thread.sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0))
     return {latest:thread[0],messages:thread,count:thread.length}
-  }).sort((a,b)=>new Date(b.latest.date||0)-new Date(a.latest.date||0))
+  }).sort((a,b)=>dateCompare(a.latest,b.latest))
 }
+
 function senderDisplayName(message){
   const raw=String(message.sender||message.from||'Unknown sender').trim()
   const angle=raw.match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/)
@@ -1434,29 +1285,27 @@ function senderDisplayEmail(message){
 }
 
 function messageKey(message){
-  if(!message)return ''
-  return `${message.mailbox_email||activeAccount?.email||''}|${message.uid}`
+  return message?identity(message.mailbox_email||activeAccount?.email,message.sourceFolder||activeFolder,message.uid):''
 }
 function findMessage(keyOrUid){
   const value=String(keyOrUid||'')
-  return currentMessages.find(message=>
-    messageKey(message)===value ||
-    (String(message.uid)===value&&(!value.includes('|')))
-  )
+  if(value.includes('|'))return currentMessages.find(message=>messageKey(message)===value)
+  const rows=currentMessages.filter(message=>String(message.uid)===value)
+  return rows.length===1?rows[0]:null
 }
-function messageFolder(keyOrUid){
-  const row=findMessage(keyOrUid)
-  return row?.sourceFolder||activeFolder
+function resolvedMessage(keyOrUid){
+  return findMessage(keyOrUid)||(activeMessage&&messageKey(activeMessage)===String(keyOrUid)?activeMessage:null)
 }
-function messageMailbox(keyOrUid){
-  const row=findMessage(keyOrUid)
-  return row?.mailbox_email||activeMessage?.mailbox_email||activeAccount?.email||''
-}
-function messageUid(keyOrUid){
-  const row=findMessage(keyOrUid)
-  return String(row?.uid||keyOrUid||'').split('|').pop()
-}
+function messageFolder(keyOrUid){return resolvedMessage(keyOrUid)?.sourceFolder||decodeIdentity(keyOrUid)?.[1]||actualFolder(activeFolder)}
+function messageMailbox(keyOrUid){return resolvedMessage(keyOrUid)?.mailbox_email||decodeIdentity(keyOrUid)?.[0]||activeAccount?.email||''}
+function messageUid(keyOrUid){return String(resolvedMessage(keyOrUid)?.uid||decodeIdentity(keyOrUid)?.[2]||keyOrUid||'')}
 
+function listPreview(message){
+  if(message.snippet)return message.snippet
+  const cached=getCachedMessage(message.mailbox_email||activeAccount?.email,message.sourceFolder||activeFolder,message.uid)
+  if(cached&&(!message.messageId||cached.messageId===message.messageId))return String(cached.body||'').replace(/\s+/g,' ').slice(0,180)||senderDisplayEmail(message)
+  return senderDisplayEmail(message)
+}
 function renderMessages(){
   if(activeFolder==='Drafts'&&!providerDraftsMode){void renderSavedDraftList();return}
   saveSessionMailboxCache()
@@ -1472,16 +1321,16 @@ function renderMessages(){
     return `<div class="message-swipe-shell" data-shell-id="${esc(key)}">
       <div class="swipe-action swipe-action-read">${m.seen===false?'Read':'Unread'}</div>
       <div class="swipe-action swipe-action-delete">Delete</div>
-      <div class="message-row-wrap ${unread?'unread':''} ${selected?'selected':''}" data-wrap-id="${esc(key)}">
+      <div class="message-row-wrap ${selectionMode?'selecting':''} ${unread?'unread':''} ${selected?'selected':''}" data-wrap-id="${esc(key)}">
         <button class="message-select ${selectionMode?'show':''}" data-select-id="${esc(key)}" type="button" aria-label="${selected?'Deselect':'Select'} message">
           <span class="selection-dot">${selected?'✓':''}</span>
         </button>
-        <button class="message-star ${m.flagged?'active':''}" data-star-id="${esc(key)}" type="button" aria-label="${m.flagged?'Unstar':'Star'} message">★</button>
+        <button class="message-star ${m.flagged?'active':''}" data-star-id="${esc(key)}" type="button" aria-label="${m.flagged?'Unstar':'Star'} message"><span aria-hidden="true">★</span><span class="mobile-star-label">${m.flagged?'Unstar':'Star'}</span></button>
         <button class="message-row ${unread?'unread':''} ${active?'active':''}" data-id="${esc(key)}">
           <span class="sender">${esc(correspondent)}</span>
           <span class="time">${esc(formatDate(m.date))}</span>
           <span class="subject">${esc(m.subject||'(No subject)')}${thread.count>1?` <span class="thread-count">(${thread.count})</span>`:''}</span>
-          <span class="snippet">${esc(sourceLabel)}${thread.count>1?'Conversation · ':''}${esc(senderDisplayEmail(m))}</span>
+          <span class="snippet">${esc(sourceLabel)}${thread.count>1?'Conversation · ':''}${esc(listPreview(m))}${m.hasAttachments?' · Attachment':''}</span>
           ${searchMatchLabel(m)}
         </button>
       </div>
@@ -1491,6 +1340,7 @@ function renderMessages(){
   messageList.querySelectorAll('[data-id]').forEach(r=>r.onclick=e=>{
     if(selectionMode){e.preventDefault();toggleSelected(r.dataset.id);return}
     const message=findMessage(r.dataset.id)
+    listScrollByView.set(listViewKey(),isMobileMenuMode()?window.scrollY:messageList.scrollTop)
     if(message){
       // Store the list state in the preceding history entry before opening mail.
       // Otherwise browser Back can land on an unscoped default inbox URL.
@@ -1568,6 +1418,7 @@ function updateBulkToolbar(){
   const allSelected=ids.length&&ids.every(id=>selectedIds.has(id))
   if(bulkSelectAllBtn)bulkSelectAllBtn.textContent=allSelected?'Clear all':'Select all'
   if(headerSelectAllBtn){
+    const label=headerSelectAllBtn.querySelector('.phone-label');if(label)label.textContent=allSelected?'Clear':'Select'
     headerSelectAllBtn.classList.toggle('active',!!allSelected)
     headerSelectAllBtn.title=allSelected?'Clear all':'Select all'
     headerSelectAllBtn.setAttribute('aria-label',allSelected?'Clear all':'Select all')
@@ -1675,7 +1526,7 @@ function renderComposeAttachments(){
   composeAttachmentList.innerHTML=composeAttachments.map((a,i)=>`
     <div class="compose-attachment-chip">
       <span class="attachment-chip-copy"><strong>${esc(a.filename||'Attachment')}</strong><small>${esc(formatBytes(a.size||0))}</small></span>
-      <button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">×</button>
+      <button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">× <span class="phone-label">Remove</span></button>
     </div>`).join('')
   composeAttachmentList.querySelectorAll('[data-remove-attachment]').forEach(btn=>btn.addEventListener('click',()=>{
     composeAttachments.splice(Number(btn.dataset.removeAttachment),1)
@@ -1720,43 +1571,17 @@ async function addComposeFiles(files){
 }
 function attachmentPreviewHtml(a){
   const type=String(a.mimeType||'').toLowerCase()
-  const url=a.dataUrl||''
+  const url=/^data:(?:image\/(?:png|jpeg|gif|webp|bmp|avif)|application\/pdf);base64,[a-z0-9+/=\s]+$/i.test(a.dataUrl||'')?a.dataUrl:''
   if(type.startsWith('image/')&&url)return `<img class="attachment-preview-image" src="${url}" alt="${esc(a.filename||'Attachment')}">`
   if(type==='application/pdf'&&url)return `<iframe class="attachment-preview-pdf" src="${url}" title="${esc(a.filename||'PDF')}"></iframe>`
   return `<div class="attachment-no-preview"><strong>No inline preview available</strong><span>${esc(a.filename||'Attachment')}</span></div>`
 }
 async function ensureAttachmentData(index){
-  const i=Number(index)
-  const current=activeMessage?.attachments?.[i]
-  if(!current)throw new Error('Attachment not found.')
-  if(current.dataUrl&&current.base64)return current
-
-  const folder=activeMessage?.sourceFolder||messageFolder(activeMessageId)||activeFolder
-  const mailbox=activeMessage?.mailbox_email||messageMailbox(activeMessageId)
-  const uid=activeMessage?.uid||messageUid(activeMessageId)
-
-  try{
-    const loaded=await callMailFunction({
-      action:'get_attachment',
-      folder,
-      uid:String(uid),
-      attachment_index:i,
-      mailbox_email:mailbox
-    })
-    activeMessage.attachments[i]={...current,...loaded}
-    return activeMessage.attachments[i]
-  }catch{
-    const full=await callMailFunction({
-      action:'get',
-      folder,
-      uid:String(uid),
-      mailbox_email:mailbox
-    })
-    const loaded=full?.attachments?.[i]
-    if(!loaded)throw new Error('Attachment not found.')
-    activeMessage.attachments[i]={...current,...loaded}
-    return activeMessage.attachments[i]
-  }
+  const message=activeMessage
+  if(!message)throw Error('No email selected.')
+  const i=Number(index), loaded=await fetchAttachmentFor(message,i)
+  if(activeMessage===message)message.attachments[i]=loaded
+  return loaded
 }
 async function openAttachmentPreview(index){
   try{
@@ -1775,11 +1600,15 @@ async function downloadAttachment(index){
     const a=await ensureAttachmentData(index)
     if(!a?.dataUrl)return
     const link=document.createElement('a')
-    link.href=a.dataUrl
+    const base64=a.base64||String(a.dataUrl).split(',')[1]||''
+    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
+    const objectUrl=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
+    link.href=objectUrl
     link.download=safeAttachmentName(a.filename)
     document.body.appendChild(link)
     link.click()
     link.remove()
+    setTimeout(()=>URL.revokeObjectURL(objectUrl),60000)
   }catch(error){alert(error.message||'Unable to download attachment.')}
 }
 function renderMessageAttachments(message){
@@ -1816,7 +1645,7 @@ function getCachedMessage(mailbox,folder,uid){
 }
 function saveMessageCache(message){
   if(!activeAccount||!message?.uid)return
-  const folder=message.sourceFolder||messageFolder(message.uid)||activeFolder
+  const folder=actualFolder(message.sourceFolder||activeFolder)
   try{
     const clean={...message,attachments:(message.attachments||[]).map(a=>({
       filename:a.filename||'Attachment',
@@ -1828,64 +1657,38 @@ function saveMessageCache(message){
   }catch{}
 }
 async function loadThreadConversation(message){
-  const key=normalizeThreadSubject(message.subject)
-  const mailbox=message.mailbox_email||activeAccount?.email||''
-  const rows=currentMessages
-    .filter(row=>(row.mailbox_email||activeAccount?.email||'')===mailbox&&normalizeThreadSubject(row.subject)===key)
-    .slice(0,10)
-  const loaded=await Promise.all(rows.map(async row=>{
-    if(String(row.uid)===String(message.uid))return message
-    const folder=row.sourceFolder||activeFolder
-    const cached=getCachedMessage(row.mailbox_email||mailbox,folder,row.uid)
-    if(cached)return {...cached,sourceFolder:folder,mailbox_email:row.mailbox_email||mailbox}
-    try{
-      const item=await callMailFunction({
-        action:'get',
-        folder,
-        uid:String(row.uid),
-        mailbox_email:row.mailbox_email||mailbox
-      })
-      item.sourceFolder=folder
-      item.mailbox_email=row.mailbox_email||mailbox
-      saveMessageCache(item)
-      return item
-    }catch{return null}
-  }))
-  const full=loaded.filter(Boolean)
-  if(!full.some(item=>String(item.uid)===String(message.uid)))full.push(message)
-  full.sort((a,b)=>new Date(a.date||0)-new Date(b.date||0))
-  return full
+  if(!conversationView)return [message]
+  const group=groupedMessages().find(thread=>thread.messages.some(row=>messageKey(row)===messageKey(message)))
+  if(!group||group.messages.length<2)return [message]
+  const related=group.messages.filter(row=>messageKey(row)!==messageKey(message)).slice(0,9)
+  // Only headers are shown initially; do not fetch every full conversation body.
+  return [...related.map(row=>({...row,summaryOnly:true})),message].sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0))
 }
 function renderThreadConversation(messages,active){
-  if(!messages||messages.length<2){
-    return `<div class="reader-body">${active.html||esc(active.body||'')}</div>`
-  }
-  return `<section class="thread-conversation">
-    ${messages.map(item=>`
-      <article class="thread-message ${String(item.uid)===String(active.uid)?'active':''}">
-        <div class="thread-message-head">
-          <strong>${esc(item.sender||item.from||'Unknown sender')}</strong>
-          <span>${esc(formatFullDate(item.date))}</span>
-        </div>
-        <div class="thread-message-meta">To: ${esc(item.to||item.mailbox_email||activeAccount.email)}</div>
-        <div class="thread-message-body">${item.html||esc(item.body||'')}</div>
-      </article>`).join('')}
-  </section>`
+  if(!messages||messages.length<2)return '<div class="reader-body" data-email-content="0"></div>'
+  return `<section class="thread-conversation">${messages.map((item,index)=>item.summaryOnly?
+    `<details class="thread-message"><summary>${esc(item.sender||item.from||'Unknown sender')} · ${esc(formatFullDate(item.date))}</summary><div class="thread-message-body" data-email-content="${index}"></div></details>`:
+    `<article class="thread-message active"><div class="thread-message-head"><strong>${esc(item.sender||item.from||'Unknown sender')}</strong><span>${esc(formatFullDate(item.date))}</span></div><div class="thread-message-body" data-email-content="${index}"></div></article>`).join('')}</section>`
 }
-function compactEmailWhitespace(container){
-  if(!container)return
-  const roots=container.querySelectorAll('.reader-body,.thread-message-body,.email-fullscreen-message')
-  roots.forEach(root=>{
-    root.querySelectorAll('div,p,td,tr').forEach(el=>{
-      const text=String(el.textContent||'').replace(/\u00a0/g,' ').trim()
-      const hasVisual=!!el.querySelector('img,svg,video,canvas,iframe,button,input,table')
-      const style=(el.getAttribute('style')||'').toLowerCase()
-      const hasBackground=style.includes('background')||style.includes('background-image')
-      const attrHeight=Number(String(el.getAttribute('height')||'').replace(/[^0-9.]/g,'')||0)
-      const inlineHeight=Number((style.match(/height\s*:\s*(\d+(?:\.\d+)?)px/)||[])[1]||0)
-      const isLargeSpacer=!text&&!hasVisual&&!hasBackground&&(attrHeight>36||inlineHeight>36)
-
-      if(isLargeSpacer)el.classList.add('dfl-collapsed-spacer')
+async function fetchAttachmentFor(message,index){
+  const a=message.attachments?.[index]
+  if(!a)throw Error('Attachment not found.')
+  if(a.dataUrl&&a.base64)return a
+  const loaded=await callMailFunction({action:'get_attachment',folder:actualFolder(message.sourceFolder||activeFolder),uid:String(message.uid),mailbox_email:message.mailbox_email||activeAccount?.email,attachment_index:index})
+  return {...a,...loaded}
+}
+function mountMessageBodies(container,messages){
+  container.querySelectorAll('[data-email-content]').forEach(el=>{
+    const item=messages[Number(el.dataset.emailContent)]||messages[0]
+    if(!item)return
+    const mount=message=>mountEmail(el,message,{loadInline:index=>fetchAttachmentFor(message,index)})
+    if(!item.summaryOnly){mount(item);return}
+    const details=el.closest('details')
+    details?.addEventListener('toggle',async()=>{
+      if(!details.open||el.dataset.loaded)return
+      el.dataset.loaded='loading';el.textContent='Loading email…'
+      try{const full=await callMailFunction({action:'get',folder:item.sourceFolder,mailbox_email:item.mailbox_email,uid:item.uid,message_id:item.messageId||''});if(!el.isConnected)return;mount({...item,...full});el.dataset.loaded='yes'}
+      catch{el.textContent='Could not load. Close and reopen to retry.';delete el.dataset.loaded}
     })
   })
 }
@@ -1910,7 +1713,7 @@ function fullscreenEmailMarkup(message){
 function openEmailFullscreen(){
   if(!activeMessage||!emailFullscreenModal||!emailFullscreenBody)return
   emailFullscreenBody.innerHTML=fullscreenEmailMarkup(activeMessage)
-  compactEmailWhitespace(emailFullscreenBody)
+  mountMessageBodies(emailFullscreenBody,[activeMessage])
   emailFullscreenModal.classList.remove('hidden')
   document.body.classList.add('email-fullscreen-open')
 }
@@ -1924,7 +1727,44 @@ closeEmailFullscreenBtn?.addEventListener('click',closeEmailFullscreen)
 emailFullscreenModal?.addEventListener('click',e=>{if(e.target===emailFullscreenModal)closeEmailFullscreen()})
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!emailFullscreenModal?.classList.contains('hidden'))closeEmailFullscreen()})
 
+// Local SVG action icons avoid blocking the reader on an external script.
+const actionIcons={
+ 'more-horizontal':'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+ reply:'<path d="M9 10H15a5 5 0 0 1 5 5v3M9 4l-6 6 6 6"/>',
+ 'reply-all':'<path d="m7 5-5 5 5 5m5-10-5 5 5 5M8 10h7a5 5 0 0 1 5 5v3"/>',
+ forward:'<path d="M15 4l6 6-6 6M21 10h-12a5 5 0 0 0-5 5v3"/>',
+ 'maximize-2':'<path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/>',
+ mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+ 'mail-open':'<path d="M3 10l9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10l9 6 9-6"/>',
+ star:'<path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/>',
+ archive:'<rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>',
+ 'shield-alert':'<path d="M12 2 3 6v6c0 5 4 8 9 10 5-2 9-5 9-10V6zM12 8v5m0 3h.01"/>',
+ 'folder-input':'<path d="M3 5h6l2 3h10v11H3zM2 13h9m-3-3 3 3-3 3"/>',
+ 'trash-2':'<path d="M3 6h18M8 6V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>'
+}
+function drawActionIcons(root){
+  root.querySelectorAll('i[data-lucide]').forEach(el=>{
+    const icon=actionIcons[el.dataset.lucide]
+    if(icon)el.outerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icon+'</svg>'
+  })
+}
+
 function wireReaderActions(message,sourceFolder){
+  const actions=document.getElementById('readerActions'),more=document.getElementById('readerMoreBtn'),scrim=document.getElementById('readerMoreScrim')
+  const setMore=open=>{actions?.classList.toggle('more-open',open);more?.setAttribute('aria-expanded',String(open));if(scrim)scrim.hidden=!open}
+  more?.addEventListener('click',()=>setMore(!actions.classList.contains('more-open')))
+  scrim?.addEventListener('click',()=>setMore(false))
+  document.getElementById('readerMoreClose')?.addEventListener('click',()=>setMore(false))
+  actions?.querySelectorAll('.message-action-btn:not(.phone-more)').forEach(btn=>btn.addEventListener('click',()=>setMore(false)))
+  document.getElementById('moveMessageBtn')?.addEventListener('click',()=>{
+    const panel=document.createElement('dialog');panel.className='move-folder-dialog'
+    panel.innerHTML='<h3>Move email to</h3>'+[['Inbox','Inbox'],['Archive','Archive'],['Junk','Spam'],['Trash','Trash']].filter(([v])=>v!==sourceFolder).map(([v,label])=>'<button type="button" data-target="'+v+'">'+label+'</button>').join('')+'<button type="button" data-cancel>Cancel</button>'
+    document.body.append(panel)
+    panel.querySelectorAll('[data-target]').forEach(btn=>btn.onclick=()=>{panel.close();void moveActiveMessage(btn.dataset.target)})
+    panel.querySelector('[data-cancel]').onclick=()=>panel.close()
+    panel.addEventListener('close',()=>panel.remove());panel.showModal()
+  })
+
   document.getElementById('replyMessageBtn')?.addEventListener('click',()=>openReplyComposer(message))
   document.getElementById('replyAllMessageBtn')?.addEventListener('click',()=>openReplyAllComposer(message))
   document.getElementById('forwardMessageBtn')?.addEventListener('click',()=>openForwardComposer(message))
@@ -1940,11 +1780,13 @@ function wireReaderActions(message,sourceFolder){
 }
 function renderLoadedMessage(message,threadMessages=[message],{preserveScroll=false}={}){
   if(!readerPanel||!message)return
-  const sourceFolder=message.sourceFolder||messageFolder(message.uid)||activeFolder
+  const sourceFolder=actualFolder(message.sourceFolder||activeFolder)
   const previousScroll=preserveScroll?readerPanel.scrollTop:0
   readerPanel.innerHTML=`<article class="reader reader-rich">
     <button class="mobile-reader-back" id="mobileReaderBack" type="button">← Back to ${esc(folderHeading())}</button>
-    <div class="message-actions">
+    <div class="phone-more-scrim" id="readerMoreScrim" hidden></div>
+    <div class="message-actions" id="readerActions">
+      <button type="button" class="message-action-btn phone-more" id="readerMoreBtn" aria-expanded="false"><i data-lucide="more-horizontal"></i><span>More</span></button>
       <div class="message-action-row message-action-row-primary">
         <button type="button" class="message-action-btn" id="replyMessageBtn" aria-label="Reply" title="Reply"><i data-lucide="reply"></i><span>Reply</span></button>
         <button type="button" class="message-action-btn" id="replyAllMessageBtn" aria-label="Reply all" title="Reply all"><i data-lucide="reply-all"></i><span>Reply all</span></button>
@@ -1956,73 +1798,69 @@ function renderLoadedMessage(message,threadMessages=[message],{preserveScroll=fa
       <div class="message-action-row message-action-row-secondary">
         ${sourceFolder!=='Trash'?'<button type="button" class="message-action-btn" id="archiveMessageBtn" aria-label="Archive" title="Archive"><i data-lucide="archive"></i><span>Archive</span></button>':''}
         ${sourceFolder!=='Junk'?'<button type="button" class="message-action-btn" id="spamMessageBtn" aria-label="Spam" title="Spam"><i data-lucide="shield-alert"></i><span>Spam</span></button>':''}
+        <button type="button" class="message-action-btn phone-only" id="moveMessageBtn"><i data-lucide="folder-input"></i><span>Move to folder</span></button>
         <span class="message-action-divider" aria-hidden="true"></span>
         <button type="button" class="message-action-btn danger" id="deleteMessageBtn" aria-label="${sourceFolder==='Trash'?'Delete forever':'Delete'}" title="${sourceFolder==='Trash'?'Delete forever':'Delete'}"><i data-lucide="trash-2"></i><span>${sourceFolder==='Trash'?'Delete forever':'Delete'}</span></button>
       </div>
+      <button type="button" class="phone-only phone-more-close" id="readerMoreClose">Cancel</button>
     </div>
     <div class="eyebrow dark">Message</div>
     <h2>${esc(message.subject||'(No subject)')}</h2>
-    <div class="reader-meta">From: ${esc(message.sender||message.from||'')}<br>To: ${esc(message.to||message.mailbox_email||activeAccount.email)}<br>${esc(formatFullDate(message.date))}</div>
+    <div class="reader-meta"><strong>From:</strong> ${esc(message.sender||message.from||'')}${message.from&&message.from!==message.sender?' · '+esc(message.from):''}<br><strong>To:</strong> ${esc(message.to||message.mailbox_email||activeAccount.email)}${message.cc?'<br><strong>Cc:</strong> '+esc(message.cc):''}<br>${esc(formatFullDate(message.date))}</div>
     ${renderThreadConversation(threadMessages,message)}
     ${renderMessageAttachments(message)}
   </article>`
-  compactEmailWhitespace(readerPanel)
-  window.lucide?.createIcons();
+  mountMessageBodies(readerPanel,threadMessages)
+  drawActionIcons(readerPanel)
   wireReaderActions(message,sourceFolder)
-  if(window.matchMedia('(max-width:900px)').matches)readerPanel.classList.add('mobile-open')
+  if((window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))readerPanel.classList.add('mobile-open')
   readerPanel.scrollTop=preserveScroll?previousScroll:0
 }
 async function loadMessage(keyOrUid,{sourceFolderOverride='',mailboxOverride=''}={}){
-  const row=findMessage(keyOrUid)
-  const uid=String(row?.uid||keyOrUid||'').split('|').pop()
-  const mailbox=mailboxOverride||row?.mailbox_email||activeAccount?.email||''
-  const sourceFolder=sourceFolderOverride||row?.sourceFolder||activeFolder
-  activeMessageId=row?messageKey(row):String(keyOrUid)
-
-  const cached=getCachedMessage(mailbox,sourceFolder,uid)
-  if(cached){
-    cached.sourceFolder=sourceFolder
-    cached.mailbox_email=mailbox
-    activeMessage=cached
-    saveOpenMessage()
-    renderLoadedMessage(cached,[cached])
-  }else{
-    renderReaderSkeleton()
-  }
-
+  const keyParts=decodeIdentity(keyOrUid)
+  const row=keyParts?findMessage(keyOrUid):null
+  const uid=String(row?.uid||keyParts?.[2]||keyOrUid||'')
+  const mailbox=mailboxOverride||row?.mailbox_email||keyParts?.[0]||activeAccount?.email||''
+  const sourceFolder=actualFolder(sourceFolderOverride||row?.sourceFolder||keyParts?.[1]||activeFolder)
+  const key=identity(mailbox,sourceFolder,uid), req=++readerRequest
+  activeMessageId=key;activeMessage=null
+  const current=()=>req===readerRequest&&activeMessageId===key
+  let cached=getCachedMessage(mailbox,sourceFolder,uid)
+  const normalizeId=value=>String(value||'').trim().replace(/^<|>$/g,'').trim()
+  if(cached&&row?.messageId&&normalizeId(cached.messageId)!==normalizeId(row.messageId))cached=null
+  if(cached){activeMessage={...cached,sourceFolder,mailbox_email:mailbox};saveOpenMessage();renderLoadedMessage(activeMessage,[activeMessage])}
+  else renderReaderSkeleton()
   try{
-    const m=await callMailFunction({action:'get',folder:sourceFolder,uid,mailbox_email:mailbox})
-    m.sourceFolder=sourceFolder
-    m.mailbox_email=mailbox
-    if(String(activeMessageId)!==String(row?messageKey(row):keyOrUid))return
-    activeMessage=m
-    saveOpenMessage()
-    saveMessageCache(m)
-    renderLoadedMessage(m,[m],{preserveScroll:!!cached})
-
+    const data=await callMailFunction({action:'get',folder:sourceFolder,uid,mailbox_email:mailbox,message_id:row?.messageId||cached?.messageId||''})
+    if(!current())return
+    if(row?.messageId&&data?.messageId&&normalizeId(row.messageId)!==normalizeId(data.messageId))throw Error('Message changed on the server. Refresh the mailbox and try again.')
+    const m={...row,...data,uid,sourceFolder,mailbox_email:mailbox,messageId:data.messageId||row?.messageId||'',seen:row?.seen??data.seen,flagged:row?.flagged??data.flagged}
+    activeMessage=m;saveOpenMessage();saveMessageCache(m)
+    const listRow=findMessage(key);if(listRow){listRow.snippet=plainEmail(m).replace(/\s+/g,' ').slice(0,180);renderMessages()}
+    const threadMessages=await loadThreadConversation(m)
+    if(!current())return
+    renderLoadedMessage(m,threadMessages,{preserveScroll:!!cached})
     if(m.seen===false){
       callMailFunction({action:'mark_read',folder:sourceFolder,uid,mailbox_email:mailbox}).then(()=>{
-        const listRow=findMessage(activeMessageId)
-        if(listRow)listRow.seen=true
-        if(activeMessage&&String(activeMessage.uid)===String(uid))activeMessage.seen=true
-        renderMessages()
+        const listRow=findMessage(key);if(listRow)listRow.seen=true
+        if(current()){m.seen=true;const button=document.getElementById('readMessageBtn');if(button){button.querySelector('span').textContent='Mark unread';button.setAttribute('aria-label','Mark unread');button.title='Mark unread'}}
+        if(listRow)renderMessages()
       }).catch(()=>{})
     }
-
-    loadThreadConversation(m).then(threadMessages=>{
-      if(activeMessage&&String(activeMessage.uid)===String(uid)&&threadMessages.length>1){
-        renderLoadedMessage(m,threadMessages,{preserveScroll:true})
-      }
-    }).catch(()=>{})
   }catch(error){
-    if(cached&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Showing the saved email. '+readableMailError(error).message}
+    if(!current())return
+    if(cached&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Showing saved email. '+readableMailError(error).message}
     if(!cached){
-      readerPanel.innerHTML=`<div class="empty-reader"><strong>Unable to open email</strong><span>${esc(error.message||'Try again.')}</span></div>`
-      if(window.matchMedia('(max-width:900px)').matches)readerPanel.classList.add('mobile-open')
+      readerPanel.innerHTML=`<article class="reader"><button type="button" class="mobile-reader-back" id="mobileReaderBack">← Back to ${esc(folderHeading())}</button><div class="empty-reader"><strong>Unable to open email</strong><span>${esc(error.message||'Try again.')}</span><button type="button" id="retryReader">Retry</button></div></article>`
+      document.getElementById('mobileReaderBack')?.addEventListener('click',closeMobileReader)
+      document.getElementById('retryReader')?.addEventListener('click',()=>loadMessage(key))
+      if((window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))readerPanel.classList.add('mobile-open')
     }
   }
 }
+
 function closeMobileReader(){
+  readerRequest++;
   if(history.state?.mailReaderEntry&&new URLSearchParams(location.search).has('uid')){
     history.back()
     return
@@ -2033,6 +1871,7 @@ function closeMobileReader(){
   clearOpenMessage()
 }
 function renderReader(){
+  readerRequest++;
   if(!readerPanel)return
   readerPanel.classList.remove('mobile-open')
   readerPanel.innerHTML='<div class="empty-reader"><strong>Select an email</strong><span>Choose a message to read it here.</span></div>'
@@ -2224,11 +2063,12 @@ async function openNewComposer(){
   void fetchUserSignatures()
   setTimeout(()=>composeTo?.focus(),50)
 }
-async function setComposeValues({to='',cc='',bcc='',subject='',body='',attachments=[]}={}){
+async function setComposeValues({to='',cc='',bcc='',subject='',body='',attachments=[],from=''}={}){
   if(sendPreparing)return
   if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
   resetComposer()
   restoringDraft=true
+  if(from&&composeFrom&&accounts.some(a=>a.email===from))composeFrom.value=from
   if(composeTo)composeTo.value=to
   if(composeCc)composeCc.value=cc
   if(composeBcc)composeBcc.value=bcc
@@ -2277,7 +2117,7 @@ function forwardSubject(subject=''){
   return /^fwd:/i.test(subject)?subject:`Fwd: ${subject||'(No subject)'}`
 }
 function quotedText(message){
-  const original=String(message.body||'').trim()
+  const original=plainEmail(message).trim()
   const date=formatFullDate(message.date)
   const header=`\n\nOn ${date||'an earlier date'}, ${message.from||message.sender||'the sender'} wrote:\n`
   if(!original)return header
@@ -2288,8 +2128,8 @@ function cleanAddressList(value=''){
 }
 function openReplyComposer(message){
   const mailbox=message.mailbox_email||activeAccount?.email||''
-  if(mailbox&&composeFrom)activeAccount=accounts.find(a=>a.email===mailbox)||activeAccount
   setComposeValues({
+    from:mailbox,
     to:message.replyTo||message.from||'',
     subject:replySubject(message.subject),
     body:quotedText(message)
@@ -2297,12 +2137,12 @@ function openReplyComposer(message){
 }
 function openReplyAllComposer(message){
   const mailbox=message.mailbox_email||activeAccount?.email||''
-  if(mailbox&&composeFrom)activeAccount=accounts.find(a=>a.email===mailbox)||activeAccount
   const own=mailbox.toLowerCase()
   const sender=message.replyTo||message.from||''
   const ccCandidates=[...cleanAddressList(message.to),...cleanAddressList(message.cc)]
     .filter(v=>v&&v.toLowerCase()!==own&&v.toLowerCase()!==sender.toLowerCase())
   setComposeValues({
+    from:mailbox,
     to:sender,
     cc:[...new Set(ccCandidates)].join(', '),
     subject:replySubject(message.subject),
@@ -2311,8 +2151,7 @@ function openReplyAllComposer(message){
 }
 async function openForwardComposer(message){
   const mailbox=message.mailbox_email||activeAccount?.email||''
-  if(mailbox&&composeFrom)activeAccount=accounts.find(a=>a.email===mailbox)||activeAccount
-  const original=String(message.body||'').trim()
+  const original=plainEmail(message).trim()
   const forwarded=[
     '',
     '',
@@ -2326,11 +2165,12 @@ async function openForwardComposer(message){
   ].join('\n')
   let attachments=[]
   try{
-    attachments=await Promise.all((message.attachments||[]).map((_,i)=>ensureAttachmentData(i)))
+    attachments=await Promise.all((message.attachments||[]).map((_,i)=>fetchAttachmentFor(message,i)))
   }catch(error){
     if((message.attachments||[]).length&&!confirm('One or more attachments could not be loaded. Forward without attachments?'))return
   }
   setComposeValues({
+    from:mailbox,
     to:'',
     subject:forwardSubject(message.subject),
     body:forwarded,
@@ -2435,32 +2275,14 @@ async function deleteActiveMessage(){
 }
 
 function esc(v=''){return String(v).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;'}[c]))}
-function formatDate(v){if(!v)return'';const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleDateString([],{month:'short',day:'numeric'})}
+function formatDate(v){if(!v)return'';const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toDateString()===new Date().toDateString()?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()!==new Date().getFullYear()?{year:'numeric'}:{})})}
 function formatFullDate(v){if(!v)return'';const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleString()}
 searchInput?.addEventListener('input',()=>{
-  clearTimeout(searchTimer)
-  selectedIds.clear()
-  selectionMode=false
-
-  const query=(searchInput.value||'').trim()
-  if(!query){
-    searchRequestId+=1
-    loadMessages({reset:true})
-    return
-  }
-
-  const key=combinedFolderActive()
-    ?`ALL|Inbox|${mailSort?.value||'newest'}`
-    :`${activeAccount?.email||''}|${activeFolder}|${mailSort?.value||'newest'}`
-  if(fullSearchKey===key&&fullSearchMessages.length){
-    currentMessages=fullSearchMessages
-    renderMessages()
-    updateLoadMore()
-    return
-  }
-
-  searchTimer=setTimeout(()=>loadMessages({reset:true}),140)
+  clearTimeout(searchTimer);activeListRequest++;mailLoading=false
+  selectedIds.clear();selectionMode=false
+  searchTimer=setTimeout(()=>loadMessages({reset:true}),250)
 })
+
 mailFilter?.addEventListener('change',renderMessages)
 mailSort?.addEventListener('change',()=>{clearFullSearchCache();loadMessages({reset:true})})
 
@@ -2468,6 +2290,10 @@ const sortMenuBtn=document.getElementById('sortMenuBtn')
 const filterMenuBtn=document.getElementById('filterMenuBtn')
 const sortMenu=document.getElementById('sortMenu')
 const filterMenu=document.getElementById('filterMenu')
+const conversationToggle=document.getElementById('conversationToggle')
+function updateConversationToggle(){if(conversationToggle)conversationToggle.textContent='Conversation view: '+(conversationView?'On':'Off')}
+updateConversationToggle()
+conversationToggle?.addEventListener('click',()=>{conversationView=!conversationView;localStorage.setItem('dfl_conversations_v1:'+session.user.id,String(conversationView));updateConversationToggle();filterMenu.hidden=true;renderMessages()})
 
 function closeToolbarMenus(except=null){
   if(sortMenu&&sortMenu!==except)sortMenu.hidden=true
@@ -2524,28 +2350,7 @@ document.getElementById('bulkSpamBtn')?.addEventListener('click',()=>runBulkMove
 document.getElementById('bulkMoveSelect')?.addEventListener('change',e=>{if(e.target.value){runBulkMove(e.target.value);e.target.value=''}})
 document.getElementById('bulkDeleteBtn')?.addEventListener('click',()=>runBulkAction('delete'))
 async function refreshMailboxKeepingSelection(){
-  // Keep the reader visible and preserve its scroll position while refreshing.
-  const opened=activeMessage||findMessage(activeMessageId)
-  const selectedUid=opened?.uid||messageUid(activeMessageId)
-  const selectedFolder=opened?.sourceFolder||activeFolder
-  const selectedMailbox=opened?.mailbox_email||messageMailbox(activeMessageId)
-  const readerScroll=readerPanel?.scrollTop||0
-  const oldKey=activeMessageId
   await loadMessages({reset:true,force:true})
-  if(!selectedUid||!selectedMailbox)return
-  // The message can be absent from the first page after newer mail arrives.
-  // Preserve the existing reader in that case rather than clearing the user's view.
-  const selectedRow=currentMessages.find(m=>
-    String(m.uid)===String(selectedUid)&&
-    String(m.mailbox_email||activeAccount?.email).toLowerCase()===String(selectedMailbox).toLowerCase()
-  )
-  if(oldKey)activeMessageId=selectedRow?messageKey(selectedRow):String(oldKey)
-  if(!activeMessage)await loadMessage(selectedRow?messageKey(selectedRow):String(selectedUid),{
-    sourceFolderOverride:selectedFolder,mailboxOverride:selectedMailbox
-  })
-  if(readerPanel)readerPanel.scrollTop=readerScroll
-  saveOpenMessage()
-  renderMessages()
 }
 
 document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',async()=>{
@@ -2564,18 +2369,9 @@ document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',a
   mailboxHeading.textContent=folderHeading()
   mailboxAddress.textContent=folderAddress()
 
-  if(activeFolder!=='Sent'&&activeFolder!=='Drafts'&&restoreSessionMailboxCache()){
-    await loadSnoozedState()
-    renderMessages()
-    updateLoadMore()
-    updateNetworkBanner()
-    loadUnreadCount()
-  }else{
-    await loadMessages({reset:true})
-  }
-
   renderReader()
   closeMobileMenu()
+  await loadMessages({reset:true})
 }))
 window.addEventListener('popstate',async()=>{
   const saved=getSavedOpenMessage()
@@ -2595,7 +2391,8 @@ window.addEventListener('popstate',async()=>{
     activeMessageId=null
     activeMessage=null
     renderReader()
-    await loadMessages({reset:true})
+    if(viewLoadedKey!==listViewKey())await loadMessages({reset:true})
+    requestAnimationFrame(()=>{const pos=listScrollByView.get(listViewKey())||0;if(isMobileMenuMode())window.scrollTo(0,pos);else messageList.scrollTop=pos})
     return
   }
   await loadMessages({reset:true})
@@ -2603,6 +2400,7 @@ window.addEventListener('popstate',async()=>{
 })
 document.getElementById('refreshBtn')?.addEventListener('click',refreshMailboxKeepingSelection)
 document.getElementById('composeBtn')?.addEventListener('click',openNewComposer)
+document.getElementById('mobileComposeBtn')?.addEventListener('click',openNewComposer)
 
 // Explicit composer actions use the same immutable recovery store as autosave.
 // Lock input while a state change is being saved; never clear unsaved content.
@@ -2778,7 +2576,7 @@ document.addEventListener('visibilitychange',()=>{
   else void draftBackup.flush()
 })
 
-function isMobileMenuMode(){return window.matchMedia('(max-width:650px)').matches}
+function isMobileMenuMode(){return window.matchMedia('(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px)').matches}
 function openMobileMenu(){
   if(!isMobileMenuMode()||!mailSidebar)return
   mailSidebar.classList.add('mobile-open')
@@ -2802,7 +2600,8 @@ mobileMenuOverlay?.addEventListener('click',closeMobileMenu)
 document.querySelectorAll('.utility-link').forEach(link=>link.addEventListener('click',closeMobileMenu))
 window.addEventListener('resize',()=>{
   if(!isMobileMenuMode())closeMobileMenu()
-  if(!window.matchMedia('(max-width:900px)').matches)readerPanel?.classList.remove('mobile-open')
+  if(!(window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))readerPanel?.classList.remove('mobile-open')
+  else if(activeMessage||activeMessageId)readerPanel?.classList.add('mobile-open')
 })
 
 let touchStartX=0,touchStartY=0,touchLastX=0,touchLastY=0,trackingHorizontalSwipe=false
@@ -2822,7 +2621,7 @@ document.addEventListener('touchstart',e=>{
   const startedInLeftZone=touchStartX<=SWIPE_START_ZONE
 
   const insideMessageRow=!!e.target.closest?.('.message-swipe-shell')
-  trackingHorizontalSwipe=!insideMessageRow&&(readerOpen||sidebarOpen||startedInLeftZone)
+  trackingHorizontalSwipe=!insideMessageRow&&!e.target.closest?.('#composeModal,.email-fullscreen-backdrop,.move-folder-dialog')&&(sidebarOpen||(readerOpen?touchStartX<24:startedInLeftZone))
 },{passive:true})
 
 document.addEventListener('touchmove',e=>{
@@ -2911,3 +2710,8 @@ void syncProviderSent()
 setInterval(()=>{if(navigator.onLine)void syncProviderSent()},45000)
 
 
+
+const updateViewport=()=>{const vv=window.visualViewport;document.documentElement.style.setProperty('--phone-height',Math.round(vv?.height||window.innerHeight)+'px');document.documentElement.style.setProperty('--phone-top',Math.round(vv?.offsetTop||0)+'px')}
+window.visualViewport?.addEventListener('resize',updateViewport)
+window.visualViewport?.addEventListener('scroll',updateViewport)
+window.addEventListener('resize',updateViewport);updateViewport()

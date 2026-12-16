@@ -16,3 +16,11 @@ Static GitHub Pages frontend for `email.dflandscape.com`.
 ## Mail backend
 
 The `dflandscape-mail` Edge Function handles IMAP/SMTP server-side and only permits active mailboxes registered in `dflandscape_mailboxes`.
+
+
+## Releases
+When deploying changes, bump the version in version.json, the dfl-app-version meta tag on every HTML page, versioned asset URLs and the service-worker cache name together. The app checks only version.json; a network failure is not a release. Updates require explicit confirmation and are blocked while composing or sending.
+
+## Regression checks
+- `node --test test-update-manager.mjs test-draft-backup.mjs`
+- Optional browser checks: install Python Playwright and Chromium, then run `python test-mail-browser.py` (set `CHROMIUM_PATH` for an existing Chromium executable). All network mail/auth requests in this test are mocked; it never sends a real email.
