@@ -129,9 +129,9 @@ async function flushProviderDrafts(){
         }else if(result?.status==='not_found'){
           if(providerDraftQueue.get(key)===item)providerDraftQueue.delete(key)
         }else if(providerDraftQueue.get(key)===item)item.ready=Date.now()+10000
-      }catch{
+      }catch(error){
         if(providerDraftQueue.get(key)===item)item.ready=Date.now()+15000
-        if(composeDraftRecord?.version_id===item.row.version_id&&composeDraftNote&&!composeModal?.classList.contains('hidden'))composeDraftNote.textContent='Draft preserved · Hostinger sync pending (will retry)'
+        if(composeDraftRecord?.version_id===item.row.version_id&&composeDraftNote&&!composeModal?.classList.contains('hidden'))composeDraftNote.textContent='Draft preserved in Supabase · Hostinger sync pending. '+readableMailError(error).message
       }
       // Don't run several expensive IMAP operations simultaneously.
       break
@@ -158,11 +158,11 @@ async function discoverProviderDrafts(){
   for(const row of rows)if(draftBackup.isSynced(row))queueProviderDraft(row)
   void flushProviderDrafts()
 }
-const draftBackup=createDraftBackup(supabase,session.user.id,{onStatus:(row,ok)=>{
+const draftBackup=createDraftBackup(supabase,session.user.id,{onStatus:(row,ok,error)=>{
   if(ok)queueProviderDraft(row)
   if(composeDraftRecord?.version_id!==row.version_id||composeModal?.classList.contains('hidden'))return
   if(ok)providerDraftNote(row)
-  else if(composeDraftNote)composeDraftNote.textContent=composeLocalSaved?'Saved on device · server backup pending':'Backup not confirmed · keep this window open'
+  else if(composeDraftNote)composeDraftNote.textContent=(composeLocalSaved?'Saved on device · server backup pending. ':'Backup not confirmed · keep this window open. ')+(navigator.onLine?(mailErrorCode(error)==='session_expired'?'Sign in again in a new tab.':'Server backup will retry.'):'Reconnect to Wi-Fi or cellular data.')
 }})
 const mobileMenuBtn=document.getElementById('mobileMenuBtn'),mobileMenuClose=document.getElementById('mobileMenuClose'),mobileMenuOverlay=document.getElementById('mobileMenuOverlay'),mailSidebar=document.getElementById('mailSidebar')
 const manageEmailsLink=document.getElementById('manageEmailsLink')
@@ -453,7 +453,7 @@ function sendStatus(row){
 function definitelyNotSent(receipt){return ['failed_before_data','rejected'].includes(receipt?.status)}
 async function finishAccepted(row,receipt,payload){
   const same=receipt.attemptId===row.payload.send_attempt_id
-  const sent=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null})
+  const sent=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null,send_error_code:null,send_error_ref:null})
   await sent.local
   void draftBackup.sync(sent.row)
   if(same)rememberRecipients([payload.to,payload.cc,payload.bcc].join(','))
@@ -473,7 +473,7 @@ async function sendPendingUndoMessage(){
   sendInProgress=true
   activeSendingDraftId=pending.row.draft_id
   updateSendToast('Sending…',false)
-  let row=pending.row,receipt=null,started=false
+  let row=pending.row,receipt=null,started=false,requestError=null
   try{
     const sending=draftBackup.mark(row,'sending')
     row=sending.row
@@ -481,6 +481,7 @@ async function sendPendingUndoMessage(){
     started=true
     receipt=await callMailFunction({action:'send',...pending.payload,attempt_id:row.payload.send_attempt_id,draft_id:row.draft_id})
   }catch(error){
+    requestError=error
     // Client timeout/disconnect does not imply that SMTP failed. Look up the
     // durable receipt, never start a new attempt automatically.
     if(started)try{receipt=await sendStatus(row)}catch{}
@@ -491,18 +492,22 @@ async function sendPendingUndoMessage(){
       return
     }
     const safe=definitelyNotSent(receipt)||!started
-    const saved=draftBackup.mark(row,safe?'draft':'delivery_unknown',safe?clearSendAttempt:{})
+    const errorCode=receipt?.errorCode||(!started?'backup_unavailable':requestError?.errorCode)||null
+    const errorRef=receipt?.errorRef||requestError?.errorRef||(receipt?.attemptId||null)||null
+    const saved=draftBackup.mark(row,safe?'draft':'delivery_unknown',{...(safe?clearSendAttempt:{}),send_error_code:errorCode,send_error_ref:errorRef})
     const localOK=await saved.local
     const sync=draftBackup.sync(saved.row)
     const savedOK=localOK||await sync
-    const message=(safe?'Not sent':'Delivery unconfirmed')+(savedOK?' · saved back to Drafts':' · recovery backup retained; sync pending')
+    const reason=SEND_ERROR_LABELS[errorCode]
+    const message=(safe?'Not sent':'Delivery unconfirmed')+(reason?': '+reason:'')+(savedOK?' · saved back to Drafts':' · recovery backup retained; sync pending')
+    const explain=lastSendProblem(errorCode,errorRef,!safe)+(savedOK?' Your draft is preserved.':' Your previous backup is retained; the latest sync is pending.')
     updateSendToast(message,false,10000)
     await reopenIfIdle(saved.row)
     if(composeDraftRecord?.draft_id===saved.row.draft_id){
       const status=document.getElementById('composeStatus')
-      if(status)status.textContent=safe?'Not sent. Your backup is available. You can retry.':'Delivery not confirmed. Retry checks server receipt first.'
+      if(status)status.textContent=explain
     }
-    updateSendToast(message,false,10000)
+    updateSendToast(composeDraftRecord?.draft_id===saved.row.draft_id?message:explain,false,15000)
   }finally{sendInProgress=false;activeSendingDraftId=null}
 }
 async function queueUndoSend(){
@@ -529,7 +534,7 @@ async function queueUndoSend(){
     }
     const created=saveDraftNow()
     if(!created||!await created.local||!await draftBackup.sync(created.row))throw new Error('Draft backup not yet confirmed on both device and server. Message has not been sent. Keep this window open and reconnect.')
-    const queued=draftBackup.mark(created.row,'queued',{send_attempt_id:attemptId,attempt_mailbox:payload.mailbox_email})
+    const queued=draftBackup.mark(created.row,'queued',{send_attempt_id:attemptId,attempt_mailbox:payload.mailbox_email,send_error_code:null,send_error_ref:null})
     composeDraftRecord=queued.row
     if(!await queued.local||!await draftBackup.sync(queued.row)){
       const recovered=draftBackup.mark(queued.row,'draft')
@@ -565,9 +570,69 @@ async function undoPendingSend(){
   if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
 }
 
+// Human-readable explanations and support codes for mail-service errors.
+const MAIL_ERROR_TEXT={
+  mailbox_auth:'Hostinger could not sign in to this mailbox. Contact your email administrator; changing your website password will not fix this.',
+  mailbox_setup:'This mailbox is not set up on the mail server. Contact your email administrator.',
+  mail_timeout:'The mail server took too long to respond. Check your connection and try again.',
+  mail_connection:'Could not connect to the mail server. Check your internet connection and try again.',
+  mail_busy:'The mail server is temporarily busy. Wait a few minutes and try again.',
+  invalid_recipient:'Check the To, Cc and Bcc fields. Enter at least one valid email address.',
+  recipient_rejected:'The mail server rejected a recipient address. Check the addresses and try again.',
+  sender_rejected:'The mail server rejected the sending mailbox. Contact your email administrator.',
+  message_rejected:'The mail server refused this message. Check its contents and attachments or contact your email administrator.',
+  attachment_too_large:'The mail server reported a size or storage limit. Remove or compress attachments; the total attachment limit is 12 MB.',
+  attachment_missing:'An attachment could not be found or fully saved. Reattach the file or open the saved draft.',
+  message_missing:'This email may have been moved or deleted. Refresh your mailbox.',
+  mailbox_unavailable:'This mailbox is no longer active. Contact your email administrator.',
+  backup_unavailable:'Could not safely save the message to the server. Keep the composer open and reconnect.',
+  invalid_request:'The mail request could not be completed. Refresh the page and try again.',
+  session_expired:'Your website sign-in expired. Open a new tab and sign in again.',
+  access_denied:'You do not have permission to use this mailbox. Contact your email administrator.',
+  offline:'You are offline. Reconnect to Wi-Fi or cellular data and try again.',
+  mail_unknown:'The mail service could not complete this request. Try again in a moment, or contact your email administrator.'
+}
+function mailErrorCode(error,status=0){
+  if(error?.errorCode&&Object.hasOwn(MAIL_ERROR_TEXT,error.errorCode))return error.errorCode
+  const msg=String(error?.message||error?.error||'')
+  if(!navigator.onLine)return 'offline'
+  if(/AUTHENTICATIONFAILED|authentication failed|mailbox password rejected|535\b/i.test(msg))return 'mailbox_auth'
+  if(/missing secret|not provisioned|not set up on the mail server/i.test(msg))return 'mailbox_setup'
+  if(status===401||/session expired|not signed in|invalid jwt|jwt expired/i.test(msg))return 'session_expired'
+  if(status===403||/permission denied|no mailbox access/i.test(msg))return 'access_denied'
+  if(status===413||/attachment.*too large|attachments can total|size exceeds/i.test(msg))return 'attachment_too_large'
+  if(/invalid recipient|enter at least one recipient/i.test(msg))return 'invalid_recipient'
+  if(/attachment not found|attachment backup incomplete|attachment backup size mismatch/i.test(msg))return 'attachment_missing'
+  if(/mailbox is not active|mailbox .*does not exist/i.test(msg))return 'mailbox_unavailable'
+  if(status===404||/message not found/i.test(msg))return 'message_missing'
+  if(error?.name==='AbortError'||status===504||/timed out|timeout/i.test(msg))return 'mail_timeout'
+  if(status===429||status===503)return 'mail_busy'
+  if(/failed to fetch|load failed|network|connection closed|could not connect/i.test(msg))return 'mail_connection'
+  if(/SMTP error/i.test(msg))return 'message_rejected'
+  if(status===400)return 'invalid_request'
+  return 'mail_unknown'
+}
+const SEND_ERROR_LABELS={mailbox_auth:'Mailbox sign-in failed',mailbox_setup:'Mailbox not configured',mail_timeout:'Mail server timed out',mail_connection:'Connection failed',mail_busy:'Mail server busy',invalid_recipient:'Invalid email address',recipient_rejected:'Recipient rejected',sender_rejected:'Sender rejected',message_rejected:'Message rejected',attachment_too_large:'Attachment size limit',attachment_missing:'Attachment missing',backup_unavailable:'Backup could not be confirmed',session_expired:'Sign-in expired',access_denied:'Mailbox access denied',offline:'Offline',mail_unknown:'Mail service error'}
+function supportCode(ref){
+  return typeof ref==='string'&&/^[0-9a-f-]{36}$/i.test(ref)?' Support code: '+ref.slice(0,8).toUpperCase()+'.':''
+}
+function readableMailError(error,status=0){
+  const errorCode=mailErrorCode(error,status)
+  const ref=error?.errorRef||null
+  const formatted=new Error(MAIL_ERROR_TEXT[errorCode]+supportCode(ref))
+  formatted.errorCode=errorCode;formatted.errorRef=ref
+  return formatted
+}
+function lastSendProblem(code,ref,uncertain=false){
+  const known=code&&Object.hasOwn(MAIL_ERROR_TEXT,code)
+  const detail=known?MAIL_ERROR_TEXT[code]:'The mail server did not accept the email. Try again or contact your email administrator.'
+  if(uncertain)return (SEND_ERROR_LABELS[code]?SEND_ERROR_LABELS[code]+'. ':'')+'Delivery is not confirmed. Check Sent before trying again to avoid sending twice.'+supportCode(ref)
+  return 'Not sent. '+detail+supportCode(ref)
+}
 async function callMailFunction(payload){
-  const {data:{session:s}}=await supabase.auth.getSession()
-  if(!s?.access_token)throw new Error('Your session expired. Please sign in again.')
+  let s
+  try{const {data,error}=await supabase.auth.getSession();if(error)throw error;s=data?.session}catch(error){throw readableMailError(error)}
+  if(!s?.access_token)throw readableMailError({errorCode:'session_expired'})
 
   const controller=new AbortController()
   const slowAction=['get','get_attachment','send','move','delete','archive'].includes(String(payload?.action||''))
@@ -590,16 +655,13 @@ async function callMailFunction(payload){
     try{
       result=await res.json()
     }catch{
-      throw new Error(`Mail server returned an invalid response (HTTP ${res.status}).`)
+      throw readableMailError({},res.status)
     }
 
-    if(!res.ok)throw new Error(result?.error||`Mail request failed (HTTP ${res.status}).`)
+    if(!res.ok)throw readableMailError({message:result?.error||result?.message,errorCode:result?.errorCode,errorRef:result?.errorRef},res.status)
     return result.data
   }catch(error){
-    if(error?.name==='AbortError'){
-      throw new Error('Mail server timed out after '+(timeoutMs/1000)+' seconds. The delivery status may be unconfirmed.')
-    }
-    throw error
+    throw error?.errorCode?error:readableMailError(error)
   }finally{
     clearTimeout(timer)
   }
@@ -1021,7 +1083,7 @@ async function loadAccounts(){
   }catch(error){
     console.error('Unable to load mailbox accounts:',error)
 
-    const message=String(error?.message||'Unknown mailbox loading error.')
+    const message=readableMailError(error).message
     if(accountList){
       accountList.innerHTML=`
         <div class="no-access">
@@ -1271,6 +1333,7 @@ async function loadMessages({reset=true,force=false}={}){
       const restored=restoreMailboxSnapshot()
       if(!restored)messageList.innerHTML=`<div class="empty-reader" style="height:220px"><strong>Unable to load mail</strong><span>${esc(e.message)}</span></div>`
       updateNetworkBanner()
+      if(restored&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Showing saved mail. '+readableMailError(e).message}
     }else{
       alert(e.message||'Unable to load more mail.')
     }
@@ -1952,6 +2015,7 @@ async function loadMessage(keyOrUid,{sourceFolderOverride='',mailboxOverride=''}
       }
     }).catch(()=>{})
   }catch(error){
+    if(cached&&networkBanner){networkBanner.hidden=false;networkBanner.textContent='Showing the saved email. '+readableMailError(error).message}
     if(!cached){
       readerPanel.innerHTML=`<div class="empty-reader"><strong>Unable to open email</strong><span>${esc(error.message||'Try again.')}</span></div>`
       if(window.matchMedia('(max-width:900px)').matches)readerPanel.classList.add('mobile-open')
@@ -2040,7 +2104,9 @@ function currentDraft(){
     signature_id:activeSignatureId,
     composer_kind:composerKind,
     send_attempt_id:composeDraftRecord?.payload?.send_attempt_id||null,
-    attempt_mailbox:composeDraftRecord?.payload?.attempt_mailbox||null
+    attempt_mailbox:composeDraftRecord?.payload?.attempt_mailbox||null,
+    send_error_code:composeDraftRecord?.payload?.send_error_code||null,
+    send_error_ref:composeDraftRecord?.payload?.send_error_ref||null
   }
 }
 function draftHasContent(draft=currentDraft()){
@@ -2107,10 +2173,10 @@ async function openSavedDraft(row,{allowActive=false}={}){
     try{
       const receipt=await sendStatus(row)
       if(receipt?.status==='accepted'){
-        const saved=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null})
+        const saved=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null,send_error_code:null,send_error_ref:null})
         row=saved.row;await saved.local;void draftBackup.sync(row)
       }else if(definitelyNotSent(receipt)){
-        const saved=draftBackup.mark(row,'draft',clearSendAttempt)
+        const saved=draftBackup.mark(row,'draft',{...clearSendAttempt,send_error_code:receipt.errorCode||null,send_error_ref:receipt.errorRef||receipt.attemptId||row.payload.send_attempt_id})
         row=saved.row;await saved.local;void draftBackup.sync(row)
       }
     }catch{}
@@ -2141,6 +2207,10 @@ async function openSavedDraft(row,{allowActive=false}={}){
   restoringDraft=false
   scheduleDraftSave()
   if(composeDraftNote&&composeRequiresReview)composeDraftNote.textContent='Previous delivery unconfirmed · server status checked before retry.'
+  if(!copyOnly&&(row.payload.send_error_code||row.payload.send_error_ref)){
+    const status=document.getElementById('composeStatus')
+    if(status)status.textContent=lastSendProblem(row.payload.send_error_code,row.payload.send_error_ref,composeRequiresReview)+' Your draft is preserved.'
+  }
   setTimeout(()=>composeBody?.focus(),50)
 }
 async function openNewComposer(){

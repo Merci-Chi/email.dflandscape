@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dfl-email-draft-actions-20261215-v6'
+const CACHE_NAME = 'dfl-email-friendly-errors-20261215-v7'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',
