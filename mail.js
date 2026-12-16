@@ -95,13 +95,13 @@ const composeTo=document.getElementById('composeTo'),composeCc=document.getEleme
 const composeAttachmentInput=document.getElementById('composeAttachmentInput'),composeAttachmentList=document.getElementById('composeAttachmentList'),attachmentPreviewModal=document.getElementById('attachmentPreviewModal'),attachmentPreviewBody=document.getElementById('attachmentPreviewBody'),attachmentPreviewTitle=document.getElementById('attachmentPreviewTitle')
 let composeAttachments=[]
 let composeDirty=false,draftSaveTimer=null,composeOpenedFromDraft=false,composeMailboxBeforeChange=''
-let composeDraftRecord=null,restoringDraft=false,attachmentReads=0,activeSendingDraftId=null,composeLocalSaved=false,composeRequiresReview=false,sendInProgress=false,sendPreparing=false,providerDraftsMode=false
+let composeDraftRecord=null,restoringDraft=false,attachmentReads=0,activeSendingDraftId=null,composeLocalSaved=false,composeRequiresReview=false,sendInProgress=false,sendPreparing=false,providerDraftsMode=false,showDeletedDrafts=false
 let draftRows=[],draftListRequest=0,draftSyncTimer=null
 const providerDraftQueue=new Map(),providerDraftAck=new Map()
 let providerMirrorsRunning=false,providerSentRunning=false,providerMirrorTimer=null
 function mirrorKey(row){return row.mailbox_email+'|'+row.draft_id}
 function queueProviderDraft(row){
-  if(!row||!['draft','delivery_unknown','sent'].includes(row.status))return
+  if(!row||!['draft','delivery_unknown','sent','discarded'].includes(row.status))return
   const key=mirrorKey(row)
   if(providerDraftAck.get(key)===row.version_id)return
   const old=providerDraftQueue.get(key)
@@ -477,15 +477,7 @@ async function sendPendingUndoMessage(){
   try{
     const sending=draftBackup.mark(row,'sending')
     row=sending.row
-    if(!await sending.local||!await draftBackup.sync(row)){
-      const saved=draftBackup.mark(row,'draft',clearSendAttempt)
-      await saved.local
-      void draftBackup.sync(saved.row)
-      updateSendToast('Not sent · draft preserved',false,6000)
-      await reopenIfIdle(saved.row)
-      sendInProgress=false;activeSendingDraftId=null
-      return
-    }
+    if(!await sending.local||!await draftBackup.sync(row))throw new Error('Send backup not confirmed')
     started=true
     receipt=await callMailFunction({action:'send',...pending.payload,attempt_id:row.payload.send_attempt_id,draft_id:row.draft_id})
   }catch(error){
@@ -500,12 +492,17 @@ async function sendPendingUndoMessage(){
     }
     const safe=definitelyNotSent(receipt)||!started
     const saved=draftBackup.mark(row,safe?'draft':'delivery_unknown',safe?clearSendAttempt:{})
-    await saved.local
-    void draftBackup.sync(saved.row)
-    updateSendToast(safe?'Not sent · draft preserved':'Delivery not confirmed · draft preserved',false,9000)
+    const localOK=await saved.local
+    const sync=draftBackup.sync(saved.row)
+    const savedOK=localOK||await sync
+    const message=(safe?'Not sent':'Delivery unconfirmed')+(savedOK?' · saved back to Drafts':' · recovery backup retained; sync pending')
+    updateSendToast(message,false,10000)
     await reopenIfIdle(saved.row)
-    if(composeDraftRecord?.draft_id===saved.row.draft_id&&composeDraftNote)composeDraftNote.textContent=safe?'Not sent. You can retry.':'Delivery not confirmed. Retry checks server receipt first.'
-    alert(safe?'The mail server did not accept this send. Your draft is preserved. You can try again.':'Your draft is preserved. Delivery is not yet confirmed. The next send attempt will check the server receipt first.')
+    if(composeDraftRecord?.draft_id===saved.row.draft_id){
+      const status=document.getElementById('composeStatus')
+      if(status)status.textContent=safe?'Not sent. Your backup is available. You can retry.':'Delivery not confirmed. Retry checks server receipt first.'
+    }
+    updateSendToast(message,false,10000)
   }finally{sendInProgress=false;activeSendingDraftId=null}
 }
 async function queueUndoSend(){
@@ -2102,7 +2099,7 @@ function resetComposer(){
   restoringDraft=false
 }
 async function openSavedDraft(row,{allowActive=false}={}){
-  if(sendPreparing||attachmentReads)return
+  if(sendPreparing||attachmentReads||row.status==='discarded')return
   if(!allowActive&&(pendingUndoPayload?.row?.draft_id===row.draft_id||activeSendingDraftId===row.draft_id)){alert('This message is still queued or sending. Wait for the result, or use Undo if available.');return}
   if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
   if(!accounts.some(a=>a.email.toLowerCase()===row.mailbox_email.toLowerCase())){alert('This mailbox is not currently available. The backup remains saved.');return}
@@ -2182,7 +2179,7 @@ async function setComposeValues({to='',cc='',bcc='',subject='',body='',attachmen
 async function renderSavedDraftList(){
   const request=++draftListRequest
   if(activeFolder!=='Drafts'||providerDraftsMode)return
-  mailboxHeading.textContent='Drafts & recovery'
+  mailboxHeading.textContent=showDeletedDrafts?'Deleted drafts':'Drafts & recovery'
   mailboxAddress.textContent='Device and Supabase backups · Hostinger mail sync'
   selectionMode=false;selectedIds.clear();currentMessages=[];updateBulkToolbar();updateLoadMore()
   const {rows,connected}=await draftBackup.list()
@@ -2190,12 +2187,13 @@ async function renderSavedDraftList(){
   if(request!==draftListRequest||activeFolder!=='Drafts'||providerDraftsMode)return
   const q=(searchInput?.value||'').trim().toLowerCase()
   const allowed=new Set(accounts.map(a=>a.email.toLowerCase()))
-  draftRows=rows.filter(row=>allowed.has(row.mailbox_email.toLowerCase())&&[row.payload.subject,row.payload.to,row.payload.body,row.mailbox_email].some(v=>!q||String(v||'').toLowerCase().includes(q)))
+  draftRows=rows.filter(row=>allowed.has(row.mailbox_email.toLowerCase())&&(showDeletedDrafts?row.status==='discarded':row.status!=='discarded')&&[row.payload.subject,row.payload.to,row.payload.body,row.mailbox_email].some(v=>!q||String(v||'').toLowerCase().includes(q)))
   if(mailSort?.value==='oldest')draftRows.reverse()
-  const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Awaiting delivery receipt',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup'}
-  messageList.innerHTML='<div style="padding:12px 16px"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><p style="margin:8px 0 0;font-size:13px">'+(connected?'Private server recovery available. Hostinger sync retries automatically.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
-    (draftRows.length?draftRows.map(row=>'<button class="message-row" style="display:block;width:100%;padding:12px 16px;text-align:left;border-bottom:1px solid #dfe6df" data-draft-id="'+esc(row.draft_id)+'"><span class="sender">'+esc(row.payload.to||'(No recipient)')+' · '+esc(titles[row.status]||row.status)+'</span><span class="time">'+esc(formatDate(row.saved_at))+'</span><span class="subject">'+esc(row.payload.subject||'(No subject)')+'</span><span class="snippet">'+esc(row.mailbox_email)+' · '+esc(String(row.payload.body||'').slice(0,120))+'</span></button>').join(''):'<div class="empty-reader" style="height:220px"><strong>No saved drafts</strong><span>New drafts will be backed up here automatically.</span></div>')
-  messageList.querySelectorAll('[data-draft-id]').forEach(btn=>btn.onclick=()=>{const row=draftRows.find(r=>r.draft_id===btn.dataset.draftId);if(row)void openSavedDraft(row)})
+  const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Awaiting delivery receipt',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup',discarded:'Deleted · restorable'}
+  messageList.innerHTML='<div style="padding:12px 16px"><div class="draft-list-actions"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><button type="button" id="toggleDeletedDrafts" class="icon-btn">'+(showDeletedDrafts?'Back to drafts':'Deleted drafts')+'</button></div><p style="margin:8px 0 0;font-size:13px">'+(showDeletedDrafts?'Select a deleted draft to restore its recovery copy.':connected?'Private server recovery available. Hostinger sync retries automatically.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
+    (draftRows.length?draftRows.map(row=>'<button class="message-row recovery-draft-row" data-draft-id="'+esc(row.draft_id)+'"><span class="recovery-draft-top"><span class="sender">'+esc(row.payload.to||'(No recipient)')+' · '+esc(titles[row.status]||row.status)+'</span><span class="time">'+esc(formatDate(row.saved_at))+'</span></span><span class="subject">'+esc(row.payload.subject||'(No subject)')+'</span><span class="snippet">'+esc(row.mailbox_email)+' · '+esc(String(row.payload.body||'').slice(0,120))+'</span></button>').join(''):'<div class="empty-reader" style="height:220px"><strong>'+(showDeletedDrafts?'No deleted drafts':'No saved drafts')+'</strong><span>'+(showDeletedDrafts?'Deleted drafts appear here for recovery.':'New drafts will be backed up here automatically.')+'</span></div>')
+  messageList.querySelectorAll('[data-draft-id]').forEach(btn=>btn.onclick=()=>{const row=draftRows.find(r=>r.draft_id===btn.dataset.draftId);if(row)void (row.status==='discarded'?restoreDeletedDraft(row):openSavedDraft(row))})
+  document.getElementById('toggleDeletedDrafts')?.addEventListener('click',()=>{showDeletedDrafts=!showDeletedDrafts;void renderSavedDraftList()})
   document.getElementById('openProviderDrafts')?.addEventListener('click',()=>{
     providerDraftsMode=true
     clearFullSearchCache()
@@ -2483,6 +2481,7 @@ async function refreshMailboxKeepingSelection(){
 document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',async()=>{
   activeFolder=btn.dataset.folder||'Inbox'
   providerDraftsMode=false
+  showDeletedDrafts=false
   allInboxesMode=activeFolder==='Inbox'||activeFolder==='Sent'
   clearFullSearchCache()
   activeMessageId=null
@@ -2534,6 +2533,68 @@ window.addEventListener('popstate',async()=>{
 })
 document.getElementById('refreshBtn')?.addEventListener('click',refreshMailboxKeepingSelection)
 document.getElementById('composeBtn')?.addEventListener('click',openNewComposer)
+
+// Explicit composer actions use the same immutable recovery store as autosave.
+// Lock input while a state change is being saved; never clear unsaved content.
+async function finishComposerDraft(discard=false){
+  const status=document.getElementById('composeStatus')
+  if(sendPreparing||attachmentReads||composeModal?.classList.contains('hidden'))return
+  if(discard&&!confirm('Delete this draft? You can restore it from Deleted drafts.'))return
+  const notify=(message)=>{if(status)status.textContent=message}
+  const controls=[...(document.getElementById('composeForm')?.querySelectorAll('input,textarea,select,button')||[])].filter(el=>!el.disabled)
+  sendPreparing=true
+  controls.forEach(el=>el.disabled=true)
+  try{
+    clearTimeout(draftSaveTimer)
+    notify(discard?'Deleting draft…':'Saving draft…')
+    const created=saveDraftNow()
+    if(!created){hideComposeAfterBackup();updateSendToast(discard?'Empty message discarded':'No content to save',false,4000);return}
+    // Preserve text AND attachments before transitioning to a deleted state.
+    const localOK=await created.local
+    const sync=draftBackup.sync(created.row)
+    if(!localOK&&!await sync){notify('Backup not confirmed. Keep this message open and reconnect.');return}
+    if(discard){
+      // A pagehide/blur during this operation must not recreate the draft.
+      restoringDraft=true
+      const oldStatus=created.row.status
+      const deleted=draftBackup.mark(created.row,'discarded',{discarded_from_status:oldStatus})
+      const deletedLocal=await deleted.local
+      const server=draftBackup.sync(deleted.row)
+      const deletedOK=deletedLocal||await server
+      if(!deletedOK){
+        const restored=draftBackup.mark(deleted.row,oldStatus,{discarded_from_status:null})
+        composeDraftRecord=restored.row
+        await restored.local
+        void draftBackup.sync(restored.row)
+        notify('Delete not confirmed. Your message remains open.');return
+      }
+      hideComposeAfterBackup()
+      updateSendToast(draftBackup.isSynced(deleted.row)?'Draft deleted · recovery copy kept':'Draft deleted on device · server sync pending',false,6500)
+    }else{
+      hideComposeAfterBackup()
+      updateSendToast(draftBackup.isSynced(created.row)?'Saved to Drafts.':'Saved to Drafts on device · server sync pending',false,6500)
+    }
+    if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
+  }catch(error){notify('Could not finish: '+(error?.message||'Please try again.'))}
+  finally{restoringDraft=false;sendPreparing=false;controls.forEach(el=>el.disabled=false)}
+}
+async function restoreDeletedDraft(row){
+  if(row.status!=='discarded'||sendPreparing||attachmentReads||!confirm('Restore this draft? Nothing will be sent.'))return
+  if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
+  // Keep any unresolved send receipt; restoration must never enable an
+  // unchecked duplicate send. A sent backup is still only a sent backup.
+  const old=row.payload.discarded_from_status
+  const restored=draftBackup.mark(row,old==='sent'?'sent':(['queued','sending','delivery_unknown'].includes(old)?'delivery_unknown':'draft'),{discarded_from_status:null})
+  const local=await restored.local
+  const sync=draftBackup.sync(restored.row)
+  if(!local&&!await sync){updateSendToast('Restore not confirmed · reconnect and try again',false,6500);return}
+  showDeletedDrafts=false
+  if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
+  await openSavedDraft(restored.row)
+  updateSendToast('Draft restored.',false,5000)
+}
+document.getElementById('composeSaveDraftBtn')?.addEventListener('click',()=>void finishComposerDraft(false))
+document.getElementById('composeDeleteDraftBtn')?.addEventListener('click',()=>void finishComposerDraft(true))
 
 async function closeComposeSafely(){
   if(sendPreparing||attachmentReads){alert('Please wait for the message or attachments to finish saving.');return false}

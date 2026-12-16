@@ -1654,3 +1654,24 @@ body.email-fullscreen-open{overflow:hidden}
 .compose-signature-preview{border-top:1px solid #d5e3d8;margin:8px 0 12px;padding:14px;background:#fff;color:#22372a;font:13px/1.5 Arial,sans-serif;max-height:250px;overflow:auto}
 .compose-signature-preview img{max-width:100%;height:auto}
 .compose-signature-preview table{max-width:100%}
+
+
+/* Explicit composer actions: fit all three buttons on narrow phones. */
+.compose-actions{flex-wrap:wrap;gap:8px}
+#composeStatus{flex:1 1 100%;color:#5c6b60;font-weight:650;font-size:12px}
+#composeStatus:empty{display:none}
+.compose-action-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
+.compose-action-buttons button{min-height:44px;white-space:nowrap;padding:10px 15px}
+.compose-actions .compose-save-draft{background:#f2f6f2;color:#173622;border:1px solid #bdcdc0}
+.compose-actions .compose-delete-draft{background:#fff;color:#a0443e;border:1px solid #dcc6c3}
+.compose-action-buttons button:disabled{opacity:.55;cursor:wait}
+.draft-list-actions{display:flex;gap:8px;flex-wrap:wrap}
+.recovery-draft-row{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:6px;width:100%;padding:12px 16px;text-align:left;border-bottom:1px solid #dfe6df}
+.recovery-draft-top{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
+.recovery-draft-top .sender{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.recovery-draft-top .time{flex:none}
+.recovery-draft-row .subject,.recovery-draft-row .snippet{display:block;grid-column:1;min-width:0}
+@media(max-width:480px){
+  .compose-action-buttons{width:100%;display:grid;grid-template-columns:auto 1fr auto;gap:6px}
+  .compose-action-buttons button{padding:10px 8px;font-size:13px}
+}
