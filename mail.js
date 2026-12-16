@@ -2,7 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { createDraftBackup } from './draft-backup.js?v=20261215-receipts-v3'
+import { createDraftBackup } from './draft-backup.js?v=20261215-hostinger-v4'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
 const supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY)
@@ -97,11 +97,72 @@ let composeAttachments=[]
 let composeDirty=false,draftSaveTimer=null,composeOpenedFromDraft=false,composeMailboxBeforeChange=''
 let composeDraftRecord=null,restoringDraft=false,attachmentReads=0,activeSendingDraftId=null,composeLocalSaved=false,composeRequiresReview=false,sendInProgress=false,sendPreparing=false,providerDraftsMode=false
 let draftRows=[],draftListRequest=0,draftSyncTimer=null
-const draftBackup=createDraftBackup(supabase,session.user.id,{onStatus:(row,ok)=>{
+const providerDraftQueue=new Map(),providerDraftAck=new Map()
+let providerMirrorsRunning=false,providerSentRunning=false,providerMirrorTimer=null
+function mirrorKey(row){return row.mailbox_email+'|'+row.draft_id}
+function queueProviderDraft(row){
+  if(!row||!['draft','delivery_unknown','sent'].includes(row.status))return
+  const key=mirrorKey(row)
+  if(providerDraftAck.get(key)===row.version_id)return
+  const old=providerDraftQueue.get(key)
+  if(!old||old.row.saved_at<=row.saved_at)providerDraftQueue.set(key,{row,ready:Date.now()+1800})
+  if(!providerMirrorTimer)providerMirrorTimer=setTimeout(()=>{providerMirrorTimer=null;void flushProviderDrafts()},1900)
+}
+function providerDraftNote(row){
   if(composeDraftRecord?.version_id!==row.version_id||composeModal?.classList.contains('hidden'))return
-  if(composeDraftNote)composeDraftNote.textContent=ok
-    ?(composeLocalSaved?'Draft saved on device and server':'Server saved · device backup unavailable')
-    :(composeLocalSaved?'Saved on device · server backup pending':'Backup not confirmed · keep this window open')
+  if(composeDraftNote)composeDraftNote.textContent=providerDraftAck.get(mirrorKey(row))===row.version_id
+    ?(composeLocalSaved?'Saved on device, Supabase and Hostinger':'Saved on both servers · device backup unavailable')
+    :(composeLocalSaved?'Saved on device and Supabase · Hostinger syncing…':'Supabase saved · Hostinger syncing…')
+}
+async function flushProviderDrafts(){
+  if(providerMirrorsRunning||!navigator.onLine)return
+  providerMirrorsRunning=true
+  try{
+    for(const [key,item] of [...providerDraftQueue]){
+      if(item.ready>Date.now()||!accounts.some(a=>a.email.toLowerCase()===item.row.mailbox_email.toLowerCase()))continue
+      try{
+        const result=await callMailFunction({action:'sync_draft',mailbox_email:item.row.mailbox_email,draft_id:item.row.draft_id})
+        if(['synced','removed'].includes(result?.status)&&result.versionId){
+          providerDraftAck.set(key,result.versionId)
+          if(providerDraftQueue.get(key)?.row.version_id===result.versionId||providerDraftQueue.get(key)===item)providerDraftQueue.delete(key)
+          providerDraftNote(item.row)
+        }else if(result?.status==='not_found'){
+          if(providerDraftQueue.get(key)===item)providerDraftQueue.delete(key)
+        }else if(providerDraftQueue.get(key)===item)item.ready=Date.now()+10000
+      }catch{
+        if(providerDraftQueue.get(key)===item)item.ready=Date.now()+15000
+        if(composeDraftRecord?.version_id===item.row.version_id&&composeDraftNote&&!composeModal?.classList.contains('hidden'))composeDraftNote.textContent='Draft preserved · Hostinger sync pending (will retry)'
+      }
+      // Don't run several expensive IMAP operations simultaneously.
+      break
+    }
+  }finally{providerMirrorsRunning=false}
+}
+async function syncProviderSent(){
+  if(providerSentRunning||!navigator.onLine||!accounts.length)return
+  providerSentRunning=true
+  try{
+    for(const account of accounts){
+      try{
+        const result=await callMailFunction({action:'sync_sent',mailbox_email:account.email})
+        if(result?.synced>0){
+          for(const key of sessionMailboxCache.keys())if(key.includes('|Sent|'))sessionMailboxCache.delete(key)
+          clearFullSearchCache()
+        }
+      }catch{}
+    }
+  }finally{providerSentRunning=false}
+}
+async function discoverProviderDrafts(){
+  const {rows}=await draftBackup.list()
+  for(const row of rows)if(draftBackup.isSynced(row))queueProviderDraft(row)
+  void flushProviderDrafts()
+}
+const draftBackup=createDraftBackup(supabase,session.user.id,{onStatus:(row,ok)=>{
+  if(ok)queueProviderDraft(row)
+  if(composeDraftRecord?.version_id!==row.version_id||composeModal?.classList.contains('hidden'))return
+  if(ok)providerDraftNote(row)
+  else if(composeDraftNote)composeDraftNote.textContent=composeLocalSaved?'Saved on device · server backup pending':'Backup not confirmed · keep this window open'
 }})
 const mobileMenuBtn=document.getElementById('mobileMenuBtn'),mobileMenuClose=document.getElementById('mobileMenuClose'),mobileMenuOverlay=document.getElementById('mobileMenuOverlay'),mailSidebar=document.getElementById('mailSidebar')
 const manageEmailsLink=document.getElementById('manageEmailsLink')
@@ -361,7 +422,8 @@ async function finishAccepted(row,receipt,payload){
   await sent.local
   void draftBackup.sync(sent.row)
   if(same)rememberRecipients([payload.to,payload.cc,payload.bcc].join(','))
-  updateSendToast(same?'Accepted by mail server · backup retained':'Earlier send already accepted · no new send',false,7500)
+  updateSendToast(same?(receipt.sentSaved?'Sent · Hostinger copy saved':'Sent · Hostinger history syncing'):'Earlier send already accepted · no new send',false,7500)
+  if(!receipt.sentSaved)void syncProviderSent()
   for(const key of sessionMailboxCache.keys())if(key.startsWith('ALL|Sent|')||key.includes('|Sent|'))sessionMailboxCache.delete(key)
   try{for(const key of Object.keys(localStorage))if(key.includes('Sent')&&key.includes('dfl'))localStorage.removeItem(key)}catch{}
   clearFullSearchCache()
@@ -471,7 +533,7 @@ async function callMailFunction(payload){
 
   const controller=new AbortController()
   const slowAction=['get','get_attachment','send','move','delete','archive'].includes(String(payload?.action||''))
-  const timeoutMs=payload?.action==='send'?120000:(slowAction?20000:10000)
+  const timeoutMs=['send','sync_draft','sync_sent'].includes(payload?.action)?120000:(payload?.action==='list'&&['Sent','Drafts'].includes(payload?.folder)?65000:(slowAction?20000:10000))
   const timer=setTimeout(()=>controller.abort(),timeoutMs)
 
   try{
@@ -1961,7 +2023,7 @@ function saveDraftNow(){
     composeLocalSaved=ok
     composeDirty=!ok
     if(composeDraftNote)composeDraftNote.textContent=ok
-      ?(draftBackup.isSynced(created.row)?'Draft saved on device and server':'Saved on device · syncing to server…')
+      ?(draftBackup.isSynced(created.row)?(providerDraftAck.get(mirrorKey(created.row))===created.row.version_id?'Saved on device, Supabase and Hostinger':'Saved on device and Supabase · Hostinger syncing…'):'Saved on device · syncing to server…')
       :(draftBackup.isSynced(created.row)?'Server saved · device backup unavailable':'Device backup unavailable · saving to server…')
   })
   return created
@@ -2080,16 +2142,17 @@ async function renderSavedDraftList(){
   const request=++draftListRequest
   if(activeFolder!=='Drafts'||providerDraftsMode)return
   mailboxHeading.textContent='Drafts & recovery'
-  mailboxAddress.textContent='Saved on your device and private server backups'
+  mailboxAddress.textContent='Device and Supabase backups · Hostinger mail sync'
   selectionMode=false;selectedIds.clear();currentMessages=[];updateBulkToolbar();updateLoadMore()
   const {rows,connected}=await draftBackup.list()
+  for(const row of rows)if(draftBackup.isSynced(row))queueProviderDraft(row)
   if(request!==draftListRequest||activeFolder!=='Drafts'||providerDraftsMode)return
   const q=(searchInput?.value||'').trim().toLowerCase()
   const allowed=new Set(accounts.map(a=>a.email.toLowerCase()))
   draftRows=rows.filter(row=>allowed.has(row.mailbox_email.toLowerCase())&&[row.payload.subject,row.payload.to,row.payload.body,row.mailbox_email].some(v=>!q||String(v||'').toLowerCase().includes(q)))
   if(mailSort?.value==='oldest')draftRows.reverse()
   const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Awaiting delivery receipt',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup'}
-  messageList.innerHTML='<div style="padding:12px 16px"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><p style="margin:8px 0 0;font-size:13px">'+(connected?'Private server recovery available.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
+  messageList.innerHTML='<div style="padding:12px 16px"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><p style="margin:8px 0 0;font-size:13px">'+(connected?'Private server recovery available. Hostinger sync retries automatically.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
     (draftRows.length?draftRows.map(row=>'<button class="message-row" style="display:block;width:100%;padding:12px 16px;text-align:left;border-bottom:1px solid #dfe6df" data-draft-id="'+esc(row.draft_id)+'"><span class="sender">'+esc(row.payload.to||'(No recipient)')+' · '+esc(titles[row.status]||row.status)+'</span><span class="time">'+esc(formatDate(row.saved_at))+'</span><span class="subject">'+esc(row.payload.subject||'(No subject)')+'</span><span class="snippet">'+esc(row.mailbox_email)+' · '+esc(String(row.payload.body||'').slice(0,120))+'</span></button>').join(''):'<div class="empty-reader" style="height:220px"><strong>No saved drafts</strong><span>New drafts will be backed up here automatically.</span></div>')
   messageList.querySelectorAll('[data-draft-id]').forEach(btn=>btn.onclick=()=>{const row=draftRows.find(r=>r.draft_id===btn.dataset.draftId);if(row)void openSavedDraft(row)})
   document.getElementById('openProviderDrafts')?.addEventListener('click',()=>{
@@ -2663,9 +2726,16 @@ document.addEventListener('touchend',async()=>{
   }
 },{passive:true})
 
-window.addEventListener('online',async()=>{updateNetworkBanner();void draftBackup.flush();await loadMessages({reset:true});startBackgroundMailChecks()})
+window.addEventListener('online',async()=>{updateNetworkBanner();void draftBackup.flush();void discoverProviderDrafts();void syncProviderSent();await loadMessages({reset:true});startBackgroundMailChecks()})
 window.addEventListener('offline',updateNetworkBanner)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)checkForNewMail()})
 updateNetworkBanner()
-await draftBackup.init();void draftBackup.flush();draftSyncTimer=setInterval(()=>{if(navigator.onLine)void draftBackup.flush()},5000);renderReader();await loadAccounts()
+await draftBackup.init()
+void draftBackup.flush()
+draftSyncTimer=setInterval(()=>{if(navigator.onLine){void draftBackup.flush();void flushProviderDrafts()}},5000)
+renderReader();await loadAccounts()
+void discoverProviderDrafts()
+void syncProviderSent()
+setInterval(()=>{if(navigator.onLine)void syncProviderSent()},45000)
+
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dfl-email-send-receipts-20261215-v3'
+const CACHE_NAME = 'dfl-email-hostinger-sync-20261215-v4'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',
