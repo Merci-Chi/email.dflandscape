@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dfl-email-hostinger-sync-20261215-v4'
+const CACHE_NAME = 'dfl-email-undo-countdown-20261215-v5'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',

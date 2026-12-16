@@ -171,7 +171,7 @@ const networkBanner=document.getElementById('networkBanner')
 const emailFullscreenModal=document.getElementById('emailFullscreenModal'),emailFullscreenBody=document.getElementById('emailFullscreenBody'),closeEmailFullscreenBtn=document.getElementById('closeEmailFullscreen')
 const NOTIFY_ENABLED_KEY='dfl_email_notifications_enabled',NOTIFY_SOUND_KEY='dfl_email_notification_sound',NOTIFY_NEVER_ASK_KEY='dfl_email_notifications_never_ask'
 const notificationTopbarBtn=document.getElementById('notificationTopbarBtn'),notificationTopbarLabel=document.getElementById('notificationTopbarLabel'),notificationPrompt=document.getElementById('notificationPrompt'),notificationPromptEnable=document.getElementById('notificationPromptEnable'),notificationPromptLater=document.getElementById('notificationPromptLater'),notificationPromptNever=document.getElementById('notificationPromptNever')
-let backgroundCheckTimer=null,mailRules=[],snoozedMessageKeys=new Set(),pendingUndoTimer=null,pendingUndoPayload=null
+let backgroundCheckTimer=null,mailRules=[],snoozedMessageKeys=new Set(),pendingUndoTimer=null,pendingUndoCountdownTimer=null,pendingUndoPayload=null,sendToastHideTimer=null
 
 function normalizeThreadSubject(subject=''){
   return String(subject||'(No subject)')
@@ -398,11 +398,46 @@ function hideComposeAfterBackup(){
 function updateSendToast(text,undo=false,hideAfter=0){
   const toast=document.getElementById('undoSendToast')
   if(!toast)return
+  clearTimeout(sendToastHideTimer)
+  sendToastHideTimer=null
   toast.querySelector('span').textContent=text
   const btn=document.getElementById('undoSendBtn')
   if(btn)btn.hidden=!undo
   toast.hidden=false
-  if(hideAfter)setTimeout(()=>{if(toast.querySelector('span').textContent===text)toast.hidden=true},hideAfter)
+  if(hideAfter)sendToastHideTimer=setTimeout(()=>{
+    toast.hidden=true
+    sendToastHideTimer=null
+  },hideAfter)
+}
+function clearPendingUndoTimers(){
+  clearTimeout(pendingUndoTimer)
+  clearInterval(pendingUndoCountdownTimer)
+  pendingUndoTimer=null
+  pendingUndoCountdownTimer=null
+}
+function startUndoCountdown(){
+  clearPendingUndoTimers()
+  if(!pendingUndoPayload)return
+  const queued=pendingUndoPayload
+  const deadline=performance.now()+7000
+  let lastSeconds=null
+  const tick=()=>{
+    if(pendingUndoPayload!==queued)return
+    const seconds=Math.max(0,Math.ceil((deadline-performance.now())/1000))
+    if(seconds===0){
+      void sendPendingUndoMessage()
+      return
+    }
+    if(seconds!==lastSeconds){
+      lastSeconds=seconds
+      updateSendToast('Email will send in '+seconds+' second'+(seconds===1?'':'s')+'.',true)
+    }
+  }
+  tick()
+  pendingUndoCountdownTimer=setInterval(tick,100)
+  pendingUndoTimer=setTimeout(()=>{
+    if(pendingUndoPayload===queued)void sendPendingUndoMessage()
+  },7000)
 }
 async function reopenIfIdle(row){
   if(composeModal?.classList.contains('hidden'))await openSavedDraft(row,{allowActive:true})
@@ -434,8 +469,7 @@ async function sendPendingUndoMessage(){
   if(!pendingUndoPayload||sendInProgress)return
   const pending=pendingUndoPayload
   pendingUndoPayload=null
-  clearTimeout(pendingUndoTimer)
-  pendingUndoTimer=null
+  clearPendingUndoTimers()
   sendInProgress=true
   activeSendingDraftId=pending.row.draft_id
   updateSendToast('Sending…',false)
@@ -509,22 +543,29 @@ async function queueUndoSend(){
     }
     pendingUndoPayload={payload,row:queued.row}
     hideComposeAfterBackup()
-    updateSendToast('Email will send in 7 seconds.',true)
-    clearTimeout(pendingUndoTimer)
-    pendingUndoTimer=setTimeout(sendPendingUndoMessage,7000)
+    startUndoCountdown()
   }finally{controls.forEach(x=>x.disabled=false);sendPreparing=false}
 }
 async function undoPendingSend(){
   if(!pendingUndoPayload)return
-  clearTimeout(pendingUndoTimer)
-  pendingUndoTimer=null
+  // Stop the countdown and remove the pending send before awaiting storage.
+  clearPendingUndoTimers()
   const pending=pendingUndoPayload
   pendingUndoPayload=null
+  updateSendToast('Send cancelled · saving back to Drafts…',false)
   const saved=draftBackup.mark(pending.row,'draft')
-  await saved.local
-  void draftBackup.sync(saved.row)
-  updateSendToast('Send cancelled · draft restored',false,5000)
-  await reopenIfIdle(saved.row)
+  const localOK=await saved.local
+  const serverSync=draftBackup.sync(saved.row)
+  const savedOK=localOK||await serverSync
+  if(!pendingUndoPayload&&!sendInProgress){
+    updateSendToast(savedOK?'Send cancelled · saved back to Drafts.':'Send cancelled · draft backup retained; update pending.',false,6500)
+  }
+  // Restore the original composer without modifying the backup, and refresh
+  // Drafts if already visible. Do not overwrite the confirmation toast.
+  if(composeModal?.classList.contains('hidden')&&!pendingUndoPayload&&!sendInProgress){
+    await openSavedDraft(saved.row,{allowActive:true})
+  }
+  if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
 }
 
 async function callMailFunction(payload){
