@@ -62,6 +62,56 @@ with sync_playwright() as p:
   assert page.locator('.message-row[data-id]').count()==40
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),size+' horizontal overflow'
   print(size,'40 initial rows, no horizontal overflow',flush=True)
+  if mobile:
+   # Assert actual button geometry AND text bounds so a fixed-width label
+   # overflowing its button (the reported issue) cannot pass unnoticed.
+   # Service workers are blocked by the test harness. Exercise the two
+   # notification labels without attempting push registration.
+   page.evaluate("document.querySelector('#notificationTopbarLabel').textContent='Notifications on';document.querySelector('#notificationTopbarBtn').classList.add('enabled')")
+   layout=page.evaluate("""() => {
+     const bounds = el => {let r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}}
+     const inside = (parent,el) => {
+       let box=parent.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(el)
+       return [...range.getClientRects()].every(r=>r.left>=box.left-0.5&&r.right<=box.right+0.5&&r.top>=box.top-0.5&&r.bottom<=box.bottom+0.5)
+     }
+     let buttons=['headerSelectAllBtn','sortMenuBtn','filterMenuBtn','refreshBtn'].map(id=>document.getElementById(id))
+     let header=[document.getElementById('mobileMenuBtn'),document.getElementById('notificationTopbarBtn'),document.querySelector('.signout')]
+     return {buttons:buttons.map(bounds),labelFit:buttons.every(b=>inside(b,b.querySelector('.phone-label'))),header:header.map(bounds),headerFit:header.every(b=>inside(b,b.querySelector('.phone-label,#notificationTopbarLabel')||b)),search:bounds(document.getElementById('searchInput')),notification:document.querySelector('#notificationTopbarLabel').textContent}
+   }""")
+   buttons=layout['buttons']; header=layout['header']
+   assert max(b['w'] for b in buttons)-min(b['w'] for b in buttons)<1,layout
+   assert all(abs(b['h']-52)<1 and abs(b['y']-buttons[0]['y'])<1 for b in buttons),layout
+   assert abs(buttons[-1]['right']-layout['search']['right'])<1,layout
+   assert layout['labelFit'] and layout['headerFit'],layout
+   assert all(abs(b['h']-48)<1 and abs(b['y']-header[0]['y'])<1 for b in header),layout
+   assert all(b['x']>=0 and b['right']<=page.viewport_size['width']+1 for b in header),layout
+   assert layout['notification']=='Notifications on',layout
+   page.screenshot(path='/tmp/dfl-inbox-'+size+'.png')
+   # Also verify the longer disabled notification text stays inside the button.
+   page.evaluate("document.querySelector('#notificationTopbarLabel').textContent='Enable notifications';document.querySelector('#notificationTopbarBtn').classList.remove('enabled')")
+   assert page.locator('#notificationTopbarLabel').inner_text()=='Enable notifications'
+   assert page.evaluate("""() => {let b=document.querySelector('#notificationTopbarBtn').getBoundingClientRect(),r=document.createRange();r.selectNodeContents(document.querySelector('#notificationTopbarLabel'));return [...r.getClientRects()].every(t=>t.left>=b.left&&t.right<=b.right&&t.top>=b.top&&t.bottom<=b.bottom)}""")
+   for btn,menu in (('sortMenuBtn','sortMenu'),('filterMenuBtn','filterMenu')):
+    page.locator('#'+btn).click()
+    assert page.locator('#'+menu).is_visible()
+    pos=page.locator('#'+menu).bounding_box()
+    assert pos['x']>=0 and pos['x']+pos['width']<=page.viewport_size['width']+1,(size,menu,pos)
+    page.locator('#'+btn).click()
+   page.locator('#headerSelectAllBtn').click()
+   assert page.locator('#bulkToolbar').is_visible()
+   assert page.locator('#headerSelectAllBtn .phone-label').inner_text()=='Clear'
+   page.locator('#headerSelectAllBtn').click()
+   assert page.locator('#bulkToolbar').is_hidden()
+   before=len([c for c in calls if c.get('action')=='list'])
+   page.locator('#refreshBtn').click()
+   page.wait_for_function("document.querySelectorAll('.message-row[data-id]').length===40")
+   assert len([c for c in calls if c.get('action')=='list'])>before
+   print('PASS',size,'equal toolbar buttons, header labels, working Select/Sort/Filter/Refresh',flush=True)
+  else:
+   assert page.locator('#refreshBtn').bounding_box()['width']==38
+   assert page.locator('#refreshBtn .phone-label').is_hidden()
+   assert page.locator('#notificationTopbarLabel').is_visible()
+   print('PASS desktop toolbar unchanged',flush=True)
   page.locator('#loadMoreBtn').click();page.wait_for_function("document.querySelectorAll('.message-row[data-id]').length===50")
   assert any(c.get('page')==1 for c in calls),'no page 1 called'
   row=page.locator('.message-row[data-id]').first;row.click()

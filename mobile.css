@@ -1,13 +1,20 @@
 /* Mail phone and landscape layout. Shared desktop and account styles are in styles.css. */
 @media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
   .mail-page{--phone-toolbar:calc(64px + env(safe-area-inset-bottom));background:#fff}
-  .mail-page .topbar{position:sticky;top:0;z-index:42;height:calc(60px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top)}
-  .mail-page .mobile-menu-btn{width:48px;min-width:48px;height:48px;gap:3px}
+  .mail-page .topbar{position:sticky;top:0;z-index:42;height:calc(60px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top);padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
+  .mail-page .mobile-menu-btn{width:54px;min-width:54px;height:48px;gap:3px}
   .mail-page .mobile-menu-btn .phone-label{display:block!important;font-size:10px;line-height:1}
   .mail-page .topbar-brand-images{width:min(35vw,145px)}
   .mail-page .topbar-main-logo{width:30px;height:30px}
-  .mail-page .notification-topbar-btn{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:44px}
-  .mail-page .notification-topbar-btn #notificationTopbarLabel{display:block!important;font-size:9px;max-width:58px;white-space:normal;line-height:1.1}
+  .mail-page .topbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:0 0 auto}
+  .mail-page .topbar :is(.mobile-menu-btn,.notification-topbar-btn,.signout){box-sizing:border-box;min-height:48px;height:48px;border:1px solid rgba(255,255,255,.22);border-radius:9px;color:#fff;background:rgba(255,255,255,.06)}
+  .mail-page .notification-topbar-btn{display:flex;flex:0 0 auto;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:116px;min-width:116px;padding:3px 6px}
+  .mail-page .notification-topbar-btn.enabled{background:rgba(255,255,255,.14)}
+  .mail-page .notification-topbar-btn .notification-bell-icon{width:19px;height:19px;flex:0 0 19px}
+  .mail-page .notification-topbar-btn #notificationTopbarLabel{display:block!important;width:100%;min-width:0;max-width:none;font-size:11px;font-weight:700;text-align:center;white-space:normal;line-height:12px}
+  .mail-page .topbar .signout{display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:70px;padding:0 10px;font-size:12px;line-height:1.2}
+  .mail-page .topbar .mobile-menu-btn .phone-label{font-size:11px;line-height:12px}
+  .mail-page .topbar :is(.mobile-menu-btn,.notification-topbar-btn,.signout):active{background:rgba(255,255,255,.2)}
   .mail-page .sidebar,.mail-page .mobile-menu-overlay{top:calc(60px + env(safe-area-inset-top));z-index:72}
   .mail-page .mobile-menu-overlay{z-index:71}
   .mail-page .inbox-head{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;align-items:start;gap:10px!important}
@@ -17,8 +24,14 @@
   .inbox-head p{overflow-wrap:anywhere}
   .mail-page .inbox-actions{grid-column:1/-1!important;grid-row:2!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:7px!important}
   .mail-page #searchInput{grid-column:1/-1;grid-row:1;width:100%!important;height:44px!important;font-size:16px!important}
-  .mail-page .inbox-actions .toolbar-icon-btn{width:100%!important;min-width:0!important;height:52px!important;min-height:44px!important;flex:initial!important;flex-direction:column;gap:3px;line-height:1}
-  .mail-page .inbox-actions .phone-label{display:block!important;font-size:11px;font-weight:750;white-space:nowrap}
+  .mail-page .inbox-actions #headerSelectAllBtn{grid-column:1;grid-row:2}
+  .mail-page .inbox-actions .mail-toolbar-menu:has(#sortMenuBtn){grid-column:2;grid-row:2}
+  .mail-page .inbox-actions .mail-toolbar-menu:has(#filterMenuBtn){grid-column:3;grid-row:2}
+  .mail-page .inbox-actions #refreshBtn{grid-column:4;grid-row:2}
+  .mail-page .inbox-actions :is(.toolbar-icon-btn,#refreshBtn){box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%!important;min-width:0!important;max-width:none!important;height:52px!important;min-height:52px!important;flex:initial!important;padding:4px!important;flex-direction:column;gap:4px;line-height:1.15}
+  .mail-page .inbox-actions .toolbar-icon-btn svg,.mail-page .inbox-actions .header-select-circle{width:19px;height:19px;flex:0 0 19px}
+  .mail-page .inbox-actions .phone-label{display:block!important;font-size:11px;font-weight:750;line-height:1.15;text-align:center;white-space:nowrap}
+  .mail-page .inbox-actions .mail-toolbar-menu:has(#sortMenuBtn) .toolbar-popover{left:0!important;right:auto!important}
   .mail-page .toolbar-popover{position:absolute!important;top:100%!important;left:auto!important;right:0!important;width:190px!important;max-width:85vw;z-index:90!important}
   .mail-page .mail-toolbar-menu{position:relative;min-width:0}
   .mail-page .message-row-wrap{grid-template-columns:48px minmax(0,1fr)!important}
@@ -98,7 +111,7 @@
 @media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
   .mobile-menu-btn .phone-label{display:block!important;font-size:10px}
   .mobile-menu-close{display:flex;align-items:center;justify-content:center;gap:5px;width:auto;padding:7px 10px;min-height:44px}
-  .mail-page .inbox-actions .mail-toolbar-menu{width:100%!important;min-width:0!important;flex-basis:auto!important}
+  .mail-page .inbox-actions .mail-toolbar-menu{width:100%!important;min-width:0!important;max-width:none;flex-basis:auto!important;align-self:stretch}
   .mail-page .inbox-panel,.mail-page .message-list{min-height:0;height:auto!important;overflow:visible!important}
   .mail-page .mail-shell{height:auto!important;display:block!important;overflow:visible!important}
   .mail-page .topbar{min-height:60px}
