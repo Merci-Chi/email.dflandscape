@@ -344,7 +344,7 @@ function updateSendToast(text,undo=false,hideAfter=0){
   if(hideAfter)setTimeout(()=>{if(toast.querySelector('span').textContent===text)toast.hidden=true},hideAfter)
 }
 async function reopenIfIdle(row){
-  if(composeModal?.classList.contains('hidden'))await openSavedDraft(row)
+  if(composeModal?.classList.contains('hidden'))await openSavedDraft(row,{allowActive:true})
   else updateSendToast('Message saved in Drafts. Open it there to continue.',false,6500)
   if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
 }
@@ -1969,9 +1969,9 @@ function resetComposer(){
   const status=document.getElementById('composeStatus');if(status)status.textContent=''
   restoringDraft=false
 }
-async function openSavedDraft(row){
+async function openSavedDraft(row,{allowActive=false}={}){
   if(sendPreparing||attachmentReads)return
-  if(pendingUndoPayload?.row?.draft_id===row.draft_id||activeSendingDraftId===row.draft_id){alert('This message is still queued or sending. Wait for the result, or use Undo if available.');return}
+  if(!allowActive&&(pendingUndoPayload?.row?.draft_id===row.draft_id||activeSendingDraftId===row.draft_id)){alert('This message is still queued or sending. Wait for the result, or use Undo if available.');return}
   if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
   if(!accounts.some(a=>a.email.toLowerCase()===row.mailbox_email.toLowerCase())){alert('This mailbox is not currently available. The backup remains saved.');return}
   let attachments=[],copyOnly=row.status==='sent'
