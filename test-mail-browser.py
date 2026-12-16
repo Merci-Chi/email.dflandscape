@@ -70,8 +70,8 @@ with sync_playwright() as p:
   frame.locator('body').get_by_text('Hello HTML').wait_for()
   assert not frame.locator('script').count()
   assert not frame.locator('[onclick]').count()
-  assert not frame.locator('img').count()
-  assert page.locator('.email-view-controls button').first.is_visible()
+  assert not frame.locator('img[src]').count()
+  assert page.get_by_role('button',name='Show images').is_visible()
   if mobile:
    page.screenshot(path=str(Path(tempfile.gettempdir()) / ('dfl-reader-'+size+'.png')))
    page.locator('#readerMoreBtn').click()
@@ -80,8 +80,11 @@ with sync_playwright() as p:
    page.screenshot(path=str(Path(tempfile.gettempdir()) / ('dfl-more-'+size+'.png')))
    page.locator('#readerMoreClose').click()
   else:
-   assert page.locator('#readerMoreBtn').is_hidden()
+   assert page.locator('#readerMoreBtn').is_visible()
+   assert page.locator('#deleteMessageBtn').is_hidden()
+   page.locator('#readerMoreBtn').click()
    assert page.locator('#deleteMessageBtn').is_visible()
+   page.locator('#readerMoreBtn').click()
    page.screenshot(path='/tmp/dfl-reader-desktop.png')
   page.locator('#replyMessageBtn').click()
   page.wait_for_selector('#composeModal:not(.hidden)')

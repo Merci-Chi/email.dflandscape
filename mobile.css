@@ -1,0 +1,158 @@
+/* Mail phone and landscape layout. Shared desktop and account styles are in styles.css. */
+@media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
+  .mail-page{--phone-toolbar:calc(64px + env(safe-area-inset-bottom));background:#fff}
+  .mail-page .topbar{position:sticky;top:0;z-index:42;height:calc(60px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top)}
+  .mail-page .mobile-menu-btn{width:48px;min-width:48px;height:48px;gap:3px}
+  .mail-page .mobile-menu-btn .phone-label{display:block!important;font-size:10px;line-height:1}
+  .mail-page .topbar-brand-images{width:min(35vw,145px)}
+  .mail-page .topbar-main-logo{width:30px;height:30px}
+  .mail-page .notification-topbar-btn{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:44px}
+  .mail-page .notification-topbar-btn #notificationTopbarLabel{display:block!important;font-size:9px;max-width:58px;white-space:normal;line-height:1.1}
+  .mail-page .sidebar,.mail-page .mobile-menu-overlay{top:calc(60px + env(safe-area-inset-top));z-index:72}
+  .mail-page .mobile-menu-overlay{z-index:71}
+  .mail-page .inbox-head{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;align-items:start;gap:10px!important}
+  .inbox-head>div:first-of-type{grid-column:1;grid-row:1;min-width:0}
+  .inbox-head .eyebrow{display:none}
+  .phone-compose{display:flex!important;align-items:center;gap:5px;grid-column:2;grid-row:1;min-height:44px;border:0;border-radius:9px;padding:0 12px;color:#fff;background:#173622;font-size:14px;font-weight:800}
+  .inbox-head p{overflow-wrap:anywhere}
+  .mail-page .inbox-actions{grid-column:1/-1!important;grid-row:2!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:7px!important}
+  .mail-page #searchInput{grid-column:1/-1;grid-row:1;width:100%!important;height:44px!important;font-size:16px!important}
+  .mail-page .inbox-actions .toolbar-icon-btn{width:100%!important;min-width:0!important;height:52px!important;min-height:44px!important;flex:initial!important;flex-direction:column;gap:3px;line-height:1}
+  .mail-page .inbox-actions .phone-label{display:block!important;font-size:11px;font-weight:750;white-space:nowrap}
+  .mail-page .toolbar-popover{position:absolute!important;top:100%!important;left:auto!important;right:0!important;width:190px!important;max-width:85vw;z-index:90!important}
+  .mail-page .mail-toolbar-menu{position:relative;min-width:0}
+  .mail-page .message-row-wrap{grid-template-columns:48px minmax(0,1fr)!important}
+  .mail-page .message-row-wrap.selecting{grid-template-columns:44px 48px minmax(0,1fr)!important}
+  .mail-page .message-select:not(.show){display:none!important}
+  .mail-page .message-select.show{width:44px!important}
+  .mail-page .message-star{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+  .mobile-star-label{display:block!important;font-size:10px;line-height:1.1;color:#637063}
+  .mail-page .message-row{padding:12px 12px 12px 3px!important;min-height:78px;gap:5px 8px}
+  .mail-page .sender{font-size:15px}
+  .mail-page .subject{font-size:14px}
+  .mail-page .snippet{font-size:13px}
+  .mail-page .message-row.unread .sender:before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:#28713c;margin-right:6px;vertical-align:2px}
+  .mail-page .message-row-wrap.unread,.mail-page .message-row.unread{background:#f0f6ef}
+  .mail-page .reader-panel.mobile-open{position:fixed!important;inset:0!important;height:100dvh;z-index:80!important;overflow:auto!important;background:#fff}
+  .mail-page .reader-panel.mobile-open .reader{padding:0 14px calc(var(--phone-toolbar) + 28px)!important;min-height:100%}
+  .mail-page .reader-panel.mobile-open .mobile-reader-back{display:flex!important;position:sticky;top:0;z-index:8;margin:0 -14px 18px;width:calc(100% + 28px);border-radius:0;background:#173622;color:#fff;min-height:calc(50px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) 14px 12px;justify-content:flex-start;text-align:left;font-size:15px}
+  .mail-page .reader-panel.mobile-open .eyebrow{display:none}
+  .mail-page .reader-panel.mobile-open .reader h2{font-size:23px!important;margin:0 0 14px}
+  .mail-page .reader-meta{font-size:14px!important;line-height:1.55;color:#56675a;overflow-wrap:anywhere}
+  .mail-page .reader-body{padding-top:14px;white-space:normal}
+  .mail-page .reader-panel.mobile-open .message-actions{position:fixed!important;bottom:0;left:0;right:0;top:auto!important;z-index:10;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:4px!important;margin:0!important;padding:8px 9px max(8px,env(safe-area-inset-bottom))!important;border-top:1px solid var(--line);border-bottom:0;background:#f7faf7}
+  .mail-page .reader-panel.mobile-open .message-action-row{display:contents!important}
+  .mail-page .reader-panel.mobile-open .message-action-btn{display:flex!important;flex-direction:column;justify-content:center;align-items:center;min-width:0!important;min-height:48px!important;width:100%!important;padding:6px 2px!important;gap:4px!important;border:0;background:transparent;font-size:11px!important;font-weight:750}
+  .mail-page .reader-panel.mobile-open .message-action-btn>span{display:block!important;position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;margin:0!important;overflow:visible!important}
+  .mail-page .reader-panel.mobile-open .message-action-btn svg{width:21px;height:21px;flex-basis:21px}
+  .mail-page .reader-panel.mobile-open .phone-more{display:flex!important;grid-column:4;grid-row:1}
+  #replyMessageBtn{grid-column:1;grid-row:1}#replyAllMessageBtn{grid-column:2;grid-row:1}#forwardMessageBtn{grid-column:3;grid-row:1}
+  .mail-page .reader-panel.mobile-open .message-actions:not(.more-open) :is(#expandMessageBtn,#readMessageBtn,#starMessageBtn,#archiveMessageBtn,#spamMessageBtn,#deleteMessageBtn,#moveMessageBtn,.phone-more-close,.message-action-divider){display:none!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open{grid-template-columns:1fr!important;padding:12px 14px max(14px,env(safe-area-inset-bottom))!important;box-shadow:0 -8px 32px #0003;border-radius:18px 18px 0 0}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .phone-more-scrim:not([hidden]){display:block!important;position:fixed;inset:0;z-index:-1;background:#0005;pointer-events:auto}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open :is(#replyMessageBtn,#replyAllMessageBtn,#forwardMessageBtn,.phone-more,.message-action-divider){display:none!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .message-action-btn{position:relative;display:flex!important;flex-direction:row;justify-content:flex-start;gap:12px!important;background:#fff;border-bottom:1px solid var(--line);border-radius:0;font-size:15px!important;padding:10px!important;min-height:45px!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .phone-more-close{position:relative;display:block!important;min-height:44px;border:0;border-radius:9px;font-weight:800;color:#173622;background:#e7efe7}
+  .email-view-controls button{min-height:44px;font-size:13px}
+  .mail-page .reader-attachment-actions button{min-height:44px}
+  #composeModal{z-index:110!important;top:var(--phone-top,0px);bottom:auto;height:var(--phone-height,100dvh);background:#fff}
+  #composeModal.hidden{display:none!important}
+  #composeForm{height:var(--phone-height,100dvh)!important;max-height:var(--phone-height,100dvh)!important;display:flex;flex-direction:column;overflow:auto!important;padding:0 14px max(10px,env(safe-area-inset-bottom))!important}
+  #composeForm>.compose-head{margin:0 -14px;padding:calc(10px + env(safe-area-inset-top)) 14px 8px;background:#173622;color:white;flex-shrink:0}
+  #composeForm>.compose-head button{color:white;width:auto;font-size:21px}
+  .phone-label{display:inline!important}
+  .compose-head .phone-label,.mobile-menu-close .phone-label,.email-fullscreen-head .phone-label{font-size:13px;vertical-align:middle}
+  #composeForm textarea{min-height:160px!important;flex:1 0 160px}
+  #composeForm .compose-actions{flex-shrink:0;position:sticky!important;bottom:0!important;display:flex;flex-direction:column;gap:5px;background:#fff;margin:0 -14px;padding:8px 14px max(8px,env(safe-area-inset-bottom))!important}
+  #composeForm .compose-action-buttons{display:grid;grid-template-columns:1fr 1.35fr 1fr;width:100%;gap:6px}
+  #composeForm .compose-action-buttons button{padding:9px 5px!important;min-height:48px;font-size:13px;white-space:normal}
+  .email-fullscreen-head button{width:auto;padding:8px 10px}
+  .notification-topbar-btn{touch-action:manipulation}
+  .mail-page .undo-send-toast{width:calc(100% - 24px);bottom:max(12px,env(safe-area-inset-bottom));z-index:150}
+  .mail-page:has(.reader-panel.mobile-open) .undo-send-toast{bottom:calc(var(--phone-toolbar) + 8px)}
+}
+@media(max-width:380px){
+  .mail-page .topbar-brand-images{width:105px}
+  .mail-page .topbar-main-logo{display:none}
+  .mail-page .topbar-actions{gap:5px}
+}
+/* Composer groups remain layout-transparent on desktop; on a phone only the fields scroll. */
+.compose-scroll{display:contents}
+@media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
+  #composeForm{overflow:hidden!important;gap:0!important;padding:0!important}
+  #composeForm>.compose-head{margin:0;padding-left:14px;padding-right:14px}
+  #composeForm>.compose-scroll{display:flex;flex-direction:column;gap:10px;padding:12px 14px 18px;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  #composeForm>.compose-scroll>*{flex-shrink:0}
+  #composeForm .compose-signature-hint{display:none}
+  #composeForm .compose-scroll>label{gap:4px}
+  #composeForm .compose-scroll textarea{flex:1 0 150px}
+  #composeForm .compose-actions{position:relative!important;bottom:auto!important;margin:0!important}
+  #composeForm .compose-recipient-toggle{position:static}
+  .mail-page .reader-panel.mobile-open>.reader>.phone-more-scrim:not([hidden]){display:block!important;position:fixed;inset:0;background:#08170d70;z-index:9}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open{background:#fff;max-height:80dvh;overflow:auto!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .message-action-btn{background:#fff}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .phone-more-close{position:sticky;bottom:0}
+  .mail-page:has(#composeModal:not(.hidden)) .undo-send-toast{top:calc(55px + env(safe-area-inset-top));bottom:auto}
+}
+
+@media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
+  .mobile-menu-btn .phone-label{display:block!important;font-size:10px}
+  .mobile-menu-close{display:flex;align-items:center;justify-content:center;gap:5px;width:auto;padding:7px 10px;min-height:44px}
+  .mail-page .inbox-actions .mail-toolbar-menu{width:100%!important;min-width:0!important;flex-basis:auto!important}
+  .mail-page .inbox-panel,.mail-page .message-list{min-height:0;height:auto!important;overflow:visible!important}
+  .mail-page .mail-shell{height:auto!important;display:block!important;overflow:visible!important}
+  .mail-page .topbar{min-height:60px}
+  .mail-page .sidebar{display:flex!important;position:fixed;left:0;bottom:0;width:min(86vw,320px);max-width:320px;background:#f7f9f7;visibility:hidden;transform:translateX(-105%);transition:transform .22s ease;overflow:auto!important;flex-direction:column}
+  .mail-page .sidebar.mobile-open{transform:translateX(0);visibility:visible}
+  .mail-page .mobile-menu-btn{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;border:0;color:#fff;background:transparent}
+  .mail-page .mobile-menu-btn>span{height:2px;width:20px;background:currentColor}
+  .mail-page .mobile-sidebar-head{display:flex;align-items:center;justify-content:space-between}
+  .mail-page .mobile-menu-overlay:not([hidden]){display:block;position:fixed;inset:calc(60px + env(safe-area-inset-top)) 0 0;background:#07110a6b}
+  .mail-page .reader-panel:not(.mobile-open){display:none}
+  .mail-page .inbox-actions{overflow:visible!important}
+}
+
+/* A phone has one unobstructed reading screen; the action bar is independent
+   of the sender's email dimensions and remains above the home indicator. */
+@media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
+  html:has(body.mail-page),body.mail-page{touch-action:pan-x pan-y pinch-zoom}
+  .mailbox-address-full,.source-mailbox-full{display:none}
+  .mailbox-address-compact,.source-mailbox-compact{display:inline}
+  .source-mailbox-compact{font-weight:750;text-transform:capitalize;color:#45634b}
+  .mail-page .reader-panel.mobile-open .reader{padding-bottom:calc(var(--phone-toolbar) + 24px)!important}
+  .mail-page .reader-panel.mobile-open .message-subject{margin:0 0 12px;font-size:22px!important;line-height:1.25}
+  .mail-page .reader-panel.mobile-open .reader-meta{font-size:13px!important;padding-bottom:8px}
+  .message-avatar{width:38px;height:38px;flex-basis:38px}
+  .message-meta-line{gap:8px}
+  .message-meta-person strong{font-size:15px}
+  .message-sender-address{font-size:12px}
+  .message-details{margin-left:46px}
+  .message-details summary{min-height:36px}
+  .message-details dl{margin-left:-46px;padding:10px}
+  .email-view-controls{gap:6px;margin-bottom:10px}
+  .email-view-controls button{min-height:44px;font-size:12px;padding:8px 10px}
+  .email-image-notice{flex:1 1 100%;font-size:12px}
+  .mail-page .reader-panel.mobile-open .message-actions{position:fixed!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important}
+  .mail-page .reader-panel.mobile-open .message-action-row-primary{display:contents!important}
+  .mail-page .reader-panel.mobile-open .message-action-row-primary .phone-more{margin:0}
+  .mail-page .reader-panel.mobile-open .message-actions:not(.more-open) .message-action-row-secondary{display:none!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .message-action-row-secondary{display:contents!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .message-action-row-secondary .message-action-btn{min-height:46px!important;flex-direction:row;font-size:15px!important;padding:10px!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .message-action-row-primary{display:none!important}
+  .mail-page .reader-panel.mobile-open .message-actions.more-open .phone-more-close{display:block!important}
+}
+@media(max-width:360px){
+  .message-meta-line time{font-size:11px}
+  .message-meta-person strong{font-size:14px}
+  .mail-page .reader-panel.mobile-open .message-subject{font-size:20px!important}
+  .email-view-controls button{padding:7px 8px}
+}
+@media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
+  .email-view-controls button{padding:7px 8px}
+}
+@media(max-width:950px) and (pointer:coarse) and (max-height:500px){
+  .mail-page .reader-panel.mobile-open .mobile-reader-back{min-height:calc(44px + env(safe-area-inset-top));margin-bottom:9px;padding-top:calc(7px + env(safe-area-inset-top));padding-bottom:7px}
+  .mail-page .reader-panel.mobile-open .message-subject{font-size:20px!important;margin-bottom:9px}
+  .message-details summary{min-height:30px}
+  .mail-page .reader-body{padding-top:8px}
+}

@@ -23,4 +23,7 @@ When deploying changes, bump the version in version.json, the dfl-app-version me
 
 ## Regression checks
 - `node --test test-update-manager.mjs test-draft-backup.mjs`
-- Optional browser checks: install Python Playwright and Chromium, then run `python test-mail-browser.py` (set `CHROMIUM_PATH` for an existing Chromium executable). All network mail/auth requests in this test are mocked; it never sends a real email.
+- Browser checks: install Python Playwright and Chromium, then run `python test-email-renderer.py` and `python test-mail-browser.py` (set `CHROMIUM_PATH` for an existing Chromium executable). Nested, fixed-width estimates, responsive media rules, image privacy, original-size/fit modes, mobile and desktop controls, drafts and Undo Send are tested with synthetic messages. No live email is sent.
+
+## Reader layout
+Email formatting is isolated from application styles. The renderer preserves safe sender CSS, including media rules, widths and table layouts; it fits an oversized document as a whole instead of collapsing its cells. A simple one-column oversized presentation table can reflow safely. Original size and plain-text modes remain available. External images are blocked until enabled per message. The inbox/reader styles live in `mail-reader.css` and the phone-specific mail layout in `mobile.css`.

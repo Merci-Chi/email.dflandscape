@@ -2,7 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.16.1'
+import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.16.2'
 import { createDraftBackup } from './draft-backup.js?v=20261215-hostinger-v4'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
@@ -19,6 +19,17 @@ const combinedFolder=()=>activeFolder==='Inbox'||activeFolder==='Sent'
 const combinedFolderActive=()=>combinedFolder()&&allInboxesMode
 const folderHeading=()=>combinedFolderActive()?(activeFolder==='Sent'?'All sent':'All inboxes'):(activeFolder==='Junk'?'Spam':activeFolder)
 const folderAddress=()=>combinedFolderActive()?accounts.map(a=>a.email).join(' · '):(activeAccount?.email||'')
+function updateMailboxAddress(){
+  const full=folderAddress()
+  mailboxAddress.replaceChildren()
+  const desktop=document.createElement('span')
+  desktop.className='mailbox-address-full';desktop.textContent=full
+  const compact=document.createElement('span')
+  compact.className='mailbox-address-compact'
+  compact.textContent=combinedFolderActive()?accounts.length+' '+(accounts.length===1?'mailbox':'mailboxes'):full
+  mailboxAddress.append(desktop,compact)
+}
+
 const sessionMailboxCache=new Map()
 function sessionMailboxCacheKey(mailbox=activeAccount?.email,folder=activeFolder){
   if(allInboxesMode&&(folder==='Inbox'||folder==='Sent'))return `ALL|${folder}|${mailSort?.value||'newest'}`
@@ -1182,7 +1193,7 @@ async function loadMessages({reset=true,force=false}={}){
     if(!query&&(restoreSessionMailboxCache()||restoreMailboxSnapshot())){renderMessages();updateLoadMore()}
     else renderMessageListSkeleton()
   }
-  mailboxHeading.textContent=folderHeading();mailboxAddress.textContent=folderAddress()
+  mailboxHeading.textContent=folderHeading();updateMailboxAddress()
   const wantedPage=reset?0:mailPage
   mailLoading=true
   if(loadMoreBtn){loadMoreBtn.disabled=true;loadMoreBtn.textContent=reset?'Refreshing…':'Loading more…'}
@@ -1316,7 +1327,7 @@ function renderMessages(){
     const selected=selectedIds.has(key)
     const unread=thread.messages.some(x=>x.seen===false)
     const active=activeMessageId&&thread.messages.some(x=>messageKey(x)===String(activeMessageId))
-    const sourceLabel=combinedFolderActive()&&m.mailbox_email?`${m.mailbox_email} · `:''
+    const sourceLabel=combinedFolderActive()&&m.mailbox_email?`<span class="source-mailbox-full">${esc(m.mailbox_email)} · </span><span class="source-mailbox-compact">${esc(m.mailbox_email.split('@')[0])} · </span>`:''
     const correspondent=activeFolder==='Sent'?(m.to||m.cc||m.from||'Unknown recipient'):senderDisplayName(m)
     return `<div class="message-swipe-shell" data-shell-id="${esc(key)}">
       <div class="swipe-action swipe-action-read">${m.seen===false?'Read':'Unread'}</div>
@@ -1330,7 +1341,7 @@ function renderMessages(){
           <span class="sender">${esc(correspondent)}</span>
           <span class="time">${esc(formatDate(m.date))}</span>
           <span class="subject">${esc(m.subject||'(No subject)')}${thread.count>1?` <span class="thread-count">(${thread.count})</span>`:''}</span>
-          <span class="snippet">${esc(sourceLabel)}${thread.count>1?'Conversation · ':''}${esc(listPreview(m))}${m.hasAttachments?' · Attachment':''}</span>
+          <span class="snippet">${sourceLabel}${thread.count>1?'Conversation · ':''}${esc(listPreview(m))}${m.hasAttachments?' · Attachment':''}</span>
           ${searchMatchLabel(m)}
         </button>
       </div>
@@ -1754,6 +1765,9 @@ function wireReaderActions(message,sourceFolder){
   const setMore=open=>{actions?.classList.toggle('more-open',open);more?.setAttribute('aria-expanded',String(open));if(scrim)scrim.hidden=!open}
   more?.addEventListener('click',()=>setMore(!actions.classList.contains('more-open')))
   scrim?.addEventListener('click',()=>setMore(false))
+  actions?.closest('.reader')?.addEventListener('click',e=>{if(!actions.contains(e.target))setMore(false)})
+  actions?.addEventListener('keydown',e=>{if(e.key==='Escape'){setMore(false);more?.focus()}})
+
   document.getElementById('readerMoreClose')?.addEventListener('click',()=>setMore(false))
   actions?.querySelectorAll('.message-action-btn:not(.phone-more)').forEach(btn=>btn.addEventListener('click',()=>setMore(false)))
   document.getElementById('moveMessageBtn')?.addEventListener('click',()=>{
@@ -1778,6 +1792,25 @@ function wireReaderActions(message,sourceFolder){
   readerPanel.querySelectorAll('[data-download-attachment]').forEach(btn=>btn.addEventListener('click',()=>downloadAttachment(btn.dataset.downloadAttachment)))
   document.getElementById('mobileReaderBack')?.addEventListener('click',closeMobileReader)
 }
+function readerMetadata(message){
+  const from=senderDisplayName(message)
+  const address=senderDisplayEmail(message)
+  const mailbox=message.mailbox_email||activeAccount?.email||''
+  const recipient=message.to||mailbox
+  const shortMailbox=mailbox.split('@')[0]
+  const initials=from.split(/\s+/).filter(Boolean).slice(0,2).map(v=>v[0]?.toUpperCase()).join('')||'M'
+  return `<div class="reader-meta message-meta">
+    <div class="message-meta-line">
+      <span class="message-avatar" aria-hidden="true">${esc(initials)}</span>
+      <div class="message-meta-person"><strong>${esc(from)}</strong><span class="message-sender-address" title="${esc(address)}">${esc(address)}</span></div>
+      <time title="${esc(formatFullDate(message.date))}">${esc(formatDate(message.date))}</time>
+    </div>
+    <details class="message-details">
+      <summary>${shortMailbox?'Mailbox: '+esc(shortMailbox)+' · ':''}Details <span aria-hidden="true">⌄</span></summary>
+      <dl><dt>From</dt><dd>${esc(message.from||address||from)}</dd><dt>To</dt><dd>${esc(recipient)}</dd>${message.cc?'<dt>Cc</dt><dd>'+esc(message.cc)+'</dd>':''}<dt>Date</dt><dd>${esc(formatFullDate(message.date))}</dd>${mailbox?'<dt>Mailbox</dt><dd>'+esc(mailbox)+'</dd>':''}</dl>
+    </details>
+  </div>`
+}
 function renderLoadedMessage(message,threadMessages=[message],{preserveScroll=false}={}){
   if(!readerPanel||!message)return
   const sourceFolder=actualFolder(message.sourceFolder||activeFolder)
@@ -1786,27 +1819,25 @@ function renderLoadedMessage(message,threadMessages=[message],{preserveScroll=fa
     <button class="mobile-reader-back" id="mobileReaderBack" type="button">← Back to ${esc(folderHeading())}</button>
     <div class="phone-more-scrim" id="readerMoreScrim" hidden></div>
     <div class="message-actions" id="readerActions">
-      <button type="button" class="message-action-btn phone-more" id="readerMoreBtn" aria-expanded="false"><i data-lucide="more-horizontal"></i><span>More</span></button>
       <div class="message-action-row message-action-row-primary">
         <button type="button" class="message-action-btn" id="replyMessageBtn" aria-label="Reply" title="Reply"><i data-lucide="reply"></i><span>Reply</span></button>
         <button type="button" class="message-action-btn" id="replyAllMessageBtn" aria-label="Reply all" title="Reply all"><i data-lucide="reply-all"></i><span>Reply all</span></button>
         <button type="button" class="message-action-btn" id="forwardMessageBtn" aria-label="Forward" title="Forward"><i data-lucide="forward"></i><span>Forward</span></button>
-        <button type="button" class="message-action-btn" id="expandMessageBtn" aria-label="Expand email" title="Expand email"><i data-lucide="maximize-2"></i><span>Expand</span></button>
-        <button type="button" class="message-action-btn" id="readMessageBtn" aria-label="${message.seen===false?'Mark read':'Mark unread'}" title="${message.seen===false?'Mark read':'Mark unread'}"><i data-lucide="${message.seen===false?'mail-open':'mail'}"></i><span>${message.seen===false?'Mark read':'Mark unread'}</span></button>
-        <button type="button" class="message-action-btn" id="starMessageBtn" aria-label="${message.flagged?'Unstar':'Star'}" title="${message.flagged?'Unstar':'Star'}"><i data-lucide="star"></i><span>${message.flagged?'Unstar':'Star'}</span></button>
+        <button type="button" class="message-action-btn phone-more" id="readerMoreBtn" aria-expanded="false" aria-controls="readerMoreActions"><i data-lucide="more-horizontal"></i><span>More</span></button>
       </div>
-      <div class="message-action-row message-action-row-secondary">
+      <div class="message-action-row message-action-row-secondary" id="readerMoreActions">
+        <button type="button" class="message-action-btn" id="starMessageBtn" aria-label="${message.flagged?'Remove from favorites':'Add to favorites'}"><i data-lucide="star"></i><span>${message.flagged?'Remove from favorites':'Add to favorites'}</span></button>
+        <button type="button" class="message-action-btn" id="readMessageBtn" aria-label="${message.seen===false?'Mark read':'Mark unread'}" title="${message.seen===false?'Mark read':'Mark unread'}"><i data-lucide="${message.seen===false?'mail-open':'mail'}"></i><span>${message.seen===false?'Mark read':'Mark unread'}</span></button>
         ${sourceFolder!=='Trash'?'<button type="button" class="message-action-btn" id="archiveMessageBtn" aria-label="Archive" title="Archive"><i data-lucide="archive"></i><span>Archive</span></button>':''}
-        ${sourceFolder!=='Junk'?'<button type="button" class="message-action-btn" id="spamMessageBtn" aria-label="Spam" title="Spam"><i data-lucide="shield-alert"></i><span>Spam</span></button>':''}
-        <button type="button" class="message-action-btn phone-only" id="moveMessageBtn"><i data-lucide="folder-input"></i><span>Move to folder</span></button>
-        <span class="message-action-divider" aria-hidden="true"></span>
+        <button type="button" class="message-action-btn" id="moveMessageBtn"><i data-lucide="folder-input"></i><span>Move to folder</span></button>
+        <button type="button" class="message-action-btn" id="expandMessageBtn" aria-label="Expand email" title="Expand email"><i data-lucide="maximize-2"></i><span>Expand email</span></button>
+        ${sourceFolder!=='Junk'?'<button type="button" class="message-action-btn" id="spamMessageBtn" aria-label="Spam" title="Spam"><i data-lucide="shield-alert"></i><span>Report spam</span></button>':''}
         <button type="button" class="message-action-btn danger" id="deleteMessageBtn" aria-label="${sourceFolder==='Trash'?'Delete forever':'Delete'}" title="${sourceFolder==='Trash'?'Delete forever':'Delete'}"><i data-lucide="trash-2"></i><span>${sourceFolder==='Trash'?'Delete forever':'Delete'}</span></button>
       </div>
       <button type="button" class="phone-only phone-more-close" id="readerMoreClose">Cancel</button>
     </div>
-    <div class="eyebrow dark">Message</div>
-    <h2>${esc(message.subject||'(No subject)')}</h2>
-    <div class="reader-meta"><strong>From:</strong> ${esc(message.sender||message.from||'')}${message.from&&message.from!==message.sender?' · '+esc(message.from):''}<br><strong>To:</strong> ${esc(message.to||message.mailbox_email||activeAccount.email)}${message.cc?'<br><strong>Cc:</strong> '+esc(message.cc):''}<br>${esc(formatFullDate(message.date))}</div>
+    <h2 class="message-subject">${esc(message.subject||'(No subject)')}</h2>
+    ${readerMetadata(message)}
     ${renderThreadConversation(threadMessages,message)}
     ${renderMessageAttachments(message)}
   </article>`
@@ -1839,7 +1870,12 @@ async function loadMessage(keyOrUid,{sourceFolderOverride='',mailboxOverride=''}
     const listRow=findMessage(key);if(listRow){listRow.snippet=plainEmail(m).replace(/\s+/g,' ').slice(0,180);renderMessages()}
     const threadMessages=await loadThreadConversation(m)
     if(!current())return
-    renderLoadedMessage(m,threadMessages,{preserveScroll:!!cached})
+    const unchangedCached=cached&&threadMessages.length===1&&
+      cached.html===m.html&&cached.body===m.body&&cached.subject===m.subject&&
+      cached.from===m.from&&cached.to===m.to&&cached.cc===m.cc&&
+      cached.flagged===m.flagged&&cached.seen===m.seen&&
+      JSON.stringify(cached.attachments||[])===JSON.stringify(m.attachments||[])
+    if(!unchangedCached)renderLoadedMessage(m,threadMessages,{preserveScroll:!!cached})
     if(m.seen===false){
       callMailFunction({action:'mark_read',folder:sourceFolder,uid,mailbox_email:mailbox}).then(()=>{
         const listRow=findMessage(key);if(listRow)listRow.seen=true
@@ -2204,7 +2240,7 @@ async function toggleActiveStar(){
     await setMessageState(next?'star':'unstar')
     activeMessage.flagged=next
     const row=findMessage(activeMessageId);if(row)row.flagged=next
-    const btn=document.getElementById('starMessageBtn');if(btn){const label=next?'Unstar':'Star';const span=btn.querySelector('span');if(span)span.textContent=label;btn.setAttribute('aria-label',label);btn.setAttribute('title',label)}
+    const btn=document.getElementById('starMessageBtn');if(btn){const label=next?'Remove from favorites':'Add to favorites';const span=btn.querySelector('span');if(span)span.textContent=label;btn.setAttribute('aria-label',label);btn.setAttribute('title',label)}
     renderMessages()
   }catch(error){alert(error.message||'Unable to update star.')}
 }
@@ -2367,7 +2403,7 @@ document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',a
   renderAccounts()
   if(mailFilter)mailFilter.value='all'
   mailboxHeading.textContent=folderHeading()
-  mailboxAddress.textContent=folderAddress()
+  updateMailboxAddress()
 
   renderReader()
   closeMobileMenu()
@@ -2385,7 +2421,7 @@ window.addEventListener('popstate',async()=>{
   renderAccounts()
   renderComposeAccounts()
   mailboxHeading.textContent=folderHeading()
-  mailboxAddress.textContent=folderAddress()
+  updateMailboxAddress()
   clearFullSearchCache()
   if(!saved?.uid){
     activeMessageId=null
@@ -2600,8 +2636,7 @@ mobileMenuOverlay?.addEventListener('click',closeMobileMenu)
 document.querySelectorAll('.utility-link').forEach(link=>link.addEventListener('click',closeMobileMenu))
 window.addEventListener('resize',()=>{
   if(!isMobileMenuMode())closeMobileMenu()
-  if(!(window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))readerPanel?.classList.remove('mobile-open')
-  else if(activeMessage||activeMessageId)readerPanel?.classList.add('mobile-open')
+  readerPanel?.classList.toggle('mobile-open',!!activeMessageId&&(window.matchMedia('(max-width:900px)').matches||isMobileMenuMode()))
 })
 
 let touchStartX=0,touchStartY=0,touchLastX=0,touchLastY=0,trackingHorizontalSwipe=false

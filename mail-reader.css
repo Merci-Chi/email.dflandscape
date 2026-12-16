@@ -1,0 +1,44 @@
+/* Shared reader only. Untrusted content is isolated in email-renderer.js. */
+.mailbox-address-compact,.source-mailbox-compact{display:none}
+.email-frame-viewport{position:relative;display:block;width:100%;min-width:0;max-width:100%;height:80px;overflow:hidden;background:#fff;white-space:normal;touch-action:pan-x pan-y pinch-zoom}
+.email-frame-viewport.original-size{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.safe-email-frame{display:block;width:100%;height:80px;border:0;background:#fff;max-width:none!important;min-width:0;transform-origin:top left;box-sizing:border-box}
+.email-view-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 12px;white-space:normal}
+.email-view-controls:has(>button[hidden]:first-of-type+button[hidden]+button[hidden]){display:none}
+.email-view-controls button{border:1px solid #d8e1d8;background:#f6f8f6;color:#173622;padding:8px 10px;border-radius:7px;font-size:12px;font-weight:700;line-height:1.3}
+.email-image-notice{font-size:12px;color:#556557;flex:1;min-width:110px}
+.thread-message summary{padding:12px;font-size:13px;font-weight:700;color:var(--green2);cursor:pointer}
+.mail-page .reader-rich{max-width:1080px}
+.mail-page .reader-rich .message-subject{margin:10px 0 16px;font-size:25px;line-height:1.25;overflow-wrap:break-word;word-break:normal}
+.mail-page .reader-body,.mail-page .thread-message-body{white-space:normal;min-width:0;max-width:100%;padding-top:14px;overflow-wrap:normal}
+.message-meta{white-space:normal;font-size:13px;color:#536256;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.message-meta-line{display:flex;align-items:center;gap:10px;min-width:0}
+.message-avatar{display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border-radius:50%;background:#e6eee7;color:#254330;font-size:14px;font-weight:800}
+.message-meta-person{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.message-meta-person strong,.message-sender-address{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.message-meta-person strong{font-size:15px;color:#1b3020}
+.message-sender-address{font-size:12px;color:#58675b}
+.message-meta-line time{flex:none;color:#637063;font-size:12px;white-space:nowrap}
+.message-details{margin-left:50px}
+.message-details summary{cursor:pointer;color:#456049;font-size:13px;font-weight:650;list-style:none;min-height:36px;display:flex;align-items:center;gap:5px}
+.message-details summary::-webkit-details-marker{display:none}
+.message-details[open] summary span{transform:rotate(180deg)}
+.message-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0 0 5px;padding:12px;background:#f6f8f6;border-radius:8px}
+.message-details dt{font-weight:700;color:#304534}
+.message-details dd{margin:0;overflow-wrap:break-word;word-break:break-word;min-width:0}
+.mail-page .reader-rich .message-actions{position:sticky;top:0;z-index:11;display:block;overflow:visible;background:white;margin:0 0 16px;padding:8px 0;border-bottom:1px solid var(--line)}
+.mail-page .reader-rich .message-action-row-primary{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.mail-page .reader-rich .message-action-row-primary .message-action-btn{min-height:38px;white-space:nowrap;font-weight:700;padding:8px 10px}
+.mail-page .reader-rich .message-action-row-primary .phone-more{display:inline-flex!important;margin-left:auto}
+.mail-page .reader-rich .message-action-row-secondary{display:none}
+.mail-page .reader-rich .message-actions.more-open .message-action-row-secondary{display:flex;position:absolute;z-index:1;right:0;top:100%;background:#fff;min-width:min(245px,100%);max-width:100%;max-height:65dvh;overflow:auto;flex-direction:column;align-items:stretch;gap:0;padding:6px;border:1px solid #dce4dc;border-radius:10px;box-shadow:0 12px 32px #07170d24}
+.mail-page .reader-rich .message-action-row-secondary .message-action-btn{display:flex;justify-content:flex-start;min-height:43px;width:100%;border:0;background:#fff;font-size:14px;font-weight:700;text-align:left;padding:10px;line-height:1.2}
+.mail-page .reader-rich .message-action-row-secondary .message-action-btn:hover{background:#eff4ef}
+.mail-page .reader-rich .message-action-row-secondary .message-action-btn.danger{color:#a13d35}
+.mail-page .reader-rich .message-action-row-secondary .message-action-btn svg{flex-shrink:0}
+.mail-page .reader-rich .message-action-row-secondary .message-action-btn span{white-space:normal}
+.mail-page .reader-rich .message-actions.more-open .phone-more{background:#e8efe8}
+.mail-page .reader-panel:not(.mobile-open) .reader-rich{padding-top:0}
+.mail-page .reader-panel:not(.mobile-open) .reader-rich .message-actions{padding:12px 0}
+.mail-page .reader-rich .message-subject{scroll-margin-top:70px}
+.email-fullscreen-message .reader-body{padding:12px 0}
