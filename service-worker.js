@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dfl-email-durable-drafts-20261215-v2'
+const CACHE_NAME = 'dfl-email-send-receipts-20261215-v3'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',

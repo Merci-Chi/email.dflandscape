@@ -99,8 +99,8 @@ export function createDraftBackup(supabase,userId,{onStatus=()=>{}}={}) {
     }));
     return meta&&files.every(Boolean);
   }
-  function mark(previous,status){
-    const row={...previous,version_id:uid(),saved_at:stamp(),status};
+  function mark(previous,status,changes={}){
+    const row={...previous,version_id:uid(),saved_at:stamp(),status,payload:{...previous.payload,...changes}};
     return {row,local:persisted(row)};
   }
   async function timed(query,ms=15000){
@@ -214,3 +214,4 @@ export function createDraftBackup(supabase,userId,{onStatus=()=>{}}={}) {
   }
   return {init,create,mark,sync,flush,list,restoreAttachments,ensureLocal,isSynced:row=>!!row&&synced.has(row.version_id)};
 }
+

@@ -2,7 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { createDraftBackup } from './draft-backup.js?v=20261215-durable-v2'
+import { createDraftBackup } from './draft-backup.js?v=20261215-receipts-v3'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
 const supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY)
@@ -348,6 +348,26 @@ async function reopenIfIdle(row){
   else updateSendToast('Message saved in Drafts. Open it there to continue.',false,6500)
   if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
 }
+const clearSendAttempt={send_attempt_id:null,attempt_mailbox:null}
+function sendStatus(row){
+  const attempt=row?.payload?.send_attempt_id
+  if(!attempt)return Promise.resolve(null)
+  return callMailFunction({action:'send_status',mailbox_email:row.payload.attempt_mailbox||row.mailbox_email,attempt_id:attempt,draft_id:row.draft_id})
+}
+function definitelyNotSent(receipt){return ['failed_before_data','rejected'].includes(receipt?.status)}
+async function finishAccepted(row,receipt,payload){
+  const same=receipt.attemptId===row.payload.send_attempt_id
+  const sent=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null})
+  await sent.local
+  void draftBackup.sync(sent.row)
+  if(same)rememberRecipients([payload.to,payload.cc,payload.bcc].join(','))
+  updateSendToast(same?'Accepted by mail server · backup retained':'Earlier send already accepted · no new send',false,7500)
+  for(const key of sessionMailboxCache.keys())if(key.startsWith('ALL|Sent|')||key.includes('|Sent|'))sessionMailboxCache.delete(key)
+  try{for(const key of Object.keys(localStorage))if(key.includes('Sent')&&key.includes('dfl'))localStorage.removeItem(key)}catch{}
+  clearFullSearchCache()
+  if(activeFolder==='Sent')void refreshMailboxKeepingSelection().catch(()=>{})
+  if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
+}
 async function sendPendingUndoMessage(){
   if(!pendingUndoPayload||sendInProgress)return
   const pending=pendingUndoPayload
@@ -357,43 +377,39 @@ async function sendPendingUndoMessage(){
   sendInProgress=true
   activeSendingDraftId=pending.row.draft_id
   updateSendToast('Sending…',false)
-  let row=pending.row
-  let accepted=false
+  let row=pending.row,receipt=null,started=false
   try{
     const sending=draftBackup.mark(row,'sending')
     row=sending.row
-    const localOK=await sending.local
-    if(!localOK||!await draftBackup.sync(row)){
-      const saved=draftBackup.mark(row,'draft')
+    if(!await sending.local||!await draftBackup.sync(row)){
+      const saved=draftBackup.mark(row,'draft',clearSendAttempt)
       await saved.local
       void draftBackup.sync(saved.row)
       updateSendToast('Not sent · draft preserved',false,6000)
       await reopenIfIdle(saved.row)
+      sendInProgress=false;activeSendingDraftId=null
       return
     }
-    const result=await callMailFunction({action:'send',...pending.payload})
-    // Success means the SMTP service accepted it. Sent history is a separate concern.
-    if(result?.ok!==true)throw new Error('Delivery could not be confirmed.')
-    accepted=true
-    const sent=draftBackup.mark(row,'sent')
-    await sent.local
-    void draftBackup.sync(sent.row)
-    rememberRecipients([pending.payload.to,pending.payload.cc,pending.payload.bcc].join(','))
-    updateSendToast(result.sentCached===true?'Sent · backup retained':'Sent · history not confirmed; backup retained',false,6000)
-    for(const key of sessionMailboxCache.keys())if(key.startsWith('ALL|Sent|')||key.includes('|Sent|'))sessionMailboxCache.delete(key)
-    try{for(const key of Object.keys(localStorage))if(key.includes('Sent')&&key.includes('dfl'))localStorage.removeItem(key)}catch{}
-    clearFullSearchCache()
-    if(activeFolder==='Sent')void refreshMailboxKeepingSelection().catch(()=>{})
-    if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
+    started=true
+    receipt=await callMailFunction({action:'send',...pending.payload,attempt_id:row.payload.send_attempt_id,draft_id:row.draft_id})
   }catch(error){
-    if(accepted){updateSendToast('Sent · backup retained; check Sent history',false,6000);return}
-    const saved=draftBackup.mark(row,'delivery_unknown')
+    // Client timeout/disconnect does not imply that SMTP failed. Look up the
+    // durable receipt, never start a new attempt automatically.
+    if(started)try{receipt=await sendStatus(row)}catch{}
+  }
+  try{
+    if(receipt?.ok===true&&receipt.status==='accepted'){
+      await finishAccepted(row,receipt,pending.payload)
+      return
+    }
+    const safe=definitelyNotSent(receipt)||!started
+    const saved=draftBackup.mark(row,safe?'draft':'delivery_unknown',safe?clearSendAttempt:{})
     await saved.local
     void draftBackup.sync(saved.row)
-    updateSendToast('Delivery unconfirmed · draft preserved',false,9000)
+    updateSendToast(safe?'Not sent · draft preserved':'Delivery not confirmed · draft preserved',false,9000)
     await reopenIfIdle(saved.row)
-    if(composeDraftRecord?.draft_id===saved.row.draft_id&&composeDraftNote)composeDraftNote.textContent='Delivery unconfirmed. Check Hostinger Sent before retrying.'
-    alert('Delivery could not be confirmed. Your message is saved in Drafts. Check Hostinger Sent before retrying. '+(error?.message||''))
+    if(composeDraftRecord?.draft_id===saved.row.draft_id&&composeDraftNote)composeDraftNote.textContent=safe?'Not sent. You can retry.':'Delivery not confirmed. Retry checks server receipt first.'
+    alert(safe?'The mail server did not accept this send. Your draft is preserved. You can try again.':'Your draft is preserved. Delivery is not yet confirmed. The next send attempt will check the server receipt first.')
   }finally{sendInProgress=false;activeSendingDraftId=null}
 }
 async function queueUndoSend(){
@@ -407,9 +423,20 @@ async function queueUndoSend(){
   const controls=[...(form?.querySelectorAll('input,textarea,select,button')||[])].filter(x=>!x.disabled)
   controls.forEach(x=>x.disabled=true)
   try{
+    let attemptId=crypto.randomUUID()
+    const previous=composeDraftRecord
+    if(previous?.payload?.send_attempt_id){
+      if((previous.payload.attempt_mailbox||previous.mailbox_email).toLowerCase()!==payload.mailbox_email.toLowerCase())throw new Error('Check this draft’s previous send from its original mailbox before changing the sender.')
+      const receipt=await sendStatus(previous)
+      if(receipt?.status==='accepted')throw new Error('The earlier email was accepted by the mail server. No new email was sent. Open its Sent backup to create a new copy if needed.')
+      if(receipt?.status==='not_received')attemptId=previous.payload.send_attempt_id
+      else if(!definitelyNotSent(receipt))throw new Error('The previous send may still be delivering. Your draft is safe. Check Hostinger Sent or delivery history. Do not resend until you confirm what happened.')
+    }else if(composeRequiresReview&&!confirm('This older send has no tracking receipt. Have you checked Hostinger and confirmed it was not sent?')){
+      throw new Error('Draft preserved. No new email was sent.')
+    }
     const created=saveDraftNow()
     if(!created||!await created.local||!await draftBackup.sync(created.row))throw new Error('Draft backup not yet confirmed on both device and server. Message has not been sent. Keep this window open and reconnect.')
-    const queued=draftBackup.mark(created.row,'queued')
+    const queued=draftBackup.mark(created.row,'queued',{send_attempt_id:attemptId,attempt_mailbox:payload.mailbox_email})
     composeDraftRecord=queued.row
     if(!await queued.local||!await draftBackup.sync(queued.row)){
       const recovered=draftBackup.mark(queued.row,'draft')
@@ -1911,7 +1938,9 @@ function currentDraft(){
     subject:composeSubject?.value||'',
     body:composeBody?.value||'',
     signature_id:activeSignatureId,
-    composer_kind:composerKind
+    composer_kind:composerKind,
+    send_attempt_id:composeDraftRecord?.payload?.send_attempt_id||null,
+    attempt_mailbox:composeDraftRecord?.payload?.attempt_mailbox||null
   }
 }
 function draftHasContent(draft=currentDraft()){
@@ -1974,6 +2003,19 @@ async function openSavedDraft(row,{allowActive=false}={}){
   if(!allowActive&&(pendingUndoPayload?.row?.draft_id===row.draft_id||activeSendingDraftId===row.draft_id)){alert('This message is still queued or sending. Wait for the result, or use Undo if available.');return}
   if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
   if(!accounts.some(a=>a.email.toLowerCase()===row.mailbox_email.toLowerCase())){alert('This mailbox is not currently available. The backup remains saved.');return}
+  if(row.payload.send_attempt_id&&row.status!=='sent'&&navigator.onLine){
+    try{
+      const receipt=await sendStatus(row)
+      if(receipt?.status==='accepted'){
+        const saved=draftBackup.mark(row,'sent',{send_attempt_id:receipt.attemptId||row.payload.send_attempt_id,send_message_id:receipt.messageId||null})
+        row=saved.row;await saved.local;void draftBackup.sync(row)
+      }else if(definitelyNotSent(receipt)){
+        const saved=draftBackup.mark(row,'draft',clearSendAttempt)
+        row=saved.row;await saved.local;void draftBackup.sync(row)
+      }
+    }catch{}
+  }
+  if(row.status==='sent'&&!confirm('This is an already-sent backup. Open an editable new copy without sending it?'))return
   let attachments=[],copyOnly=row.status==='sent'
   try{attachments=await draftBackup.restoreAttachments(row)}
   catch(error){
@@ -1998,7 +2040,7 @@ async function openSavedDraft(row,{allowActive=false}={}){
   composeOpenedFromDraft=true
   restoringDraft=false
   scheduleDraftSave()
-  if(composeDraftNote&&composeRequiresReview)composeDraftNote.textContent='Previous delivery unconfirmed · verify Sent before retrying.'
+  if(composeDraftNote&&composeRequiresReview)composeDraftNote.textContent='Previous delivery unconfirmed · server status checked before retry.'
   setTimeout(()=>composeBody?.focus(),50)
 }
 async function openNewComposer(){
@@ -2046,7 +2088,7 @@ async function renderSavedDraftList(){
   const allowed=new Set(accounts.map(a=>a.email.toLowerCase()))
   draftRows=rows.filter(row=>allowed.has(row.mailbox_email.toLowerCase())&&[row.payload.subject,row.payload.to,row.payload.body,row.mailbox_email].some(v=>!q||String(v||'').toLowerCase().includes(q)))
   if(mailSort?.value==='oldest')draftRows.reverse()
-  const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Delivery unconfirmed',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup'}
+  const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Awaiting delivery receipt',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup'}
   messageList.innerHTML='<div style="padding:12px 16px"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><p style="margin:8px 0 0;font-size:13px">'+(connected?'Private server recovery available.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
     (draftRows.length?draftRows.map(row=>'<button class="message-row" style="display:block;width:100%;padding:12px 16px;text-align:left;border-bottom:1px solid #dfe6df" data-draft-id="'+esc(row.draft_id)+'"><span class="sender">'+esc(row.payload.to||'(No recipient)')+' · '+esc(titles[row.status]||row.status)+'</span><span class="time">'+esc(formatDate(row.saved_at))+'</span><span class="subject">'+esc(row.payload.subject||'(No subject)')+'</span><span class="snippet">'+esc(row.mailbox_email)+' · '+esc(String(row.payload.body||'').slice(0,120))+'</span></button>').join(''):'<div class="empty-reader" style="height:220px"><strong>No saved drafts</strong><span>New drafts will be backed up here automatically.</span></div>')
   messageList.querySelectorAll('[data-draft-id]').forEach(btn=>btn.onclick=()=>{const row=draftRows.find(r=>r.draft_id===btn.dataset.draftId);if(row)void openSavedDraft(row)})
@@ -2424,7 +2466,6 @@ document.getElementById('composeForm')?.addEventListener('submit',async e=>{
       status.textContent='Send cancelled.'
       return
     }
-    if(composeRequiresReview&&!confirm('The previous delivery is unconfirmed. Have you checked Hostinger Sent and confirmed this is safe to send again?')){status.textContent='Draft preserved.';return}
     await queueUndoSend()
     status.textContent=''
   }catch(err){
@@ -2627,3 +2668,4 @@ window.addEventListener('offline',updateNetworkBanner)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)checkForNewMail()})
 updateNetworkBanner()
 await draftBackup.init();void draftBackup.flush();draftSyncTimer=setInterval(()=>{if(navigator.onLine)void draftBackup.flush()},5000);renderReader();await loadAccounts()
+
