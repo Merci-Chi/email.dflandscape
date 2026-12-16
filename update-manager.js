@@ -10,6 +10,7 @@
     '/manage-emails.html',
     '/app.js',
     '/mail.js',
+    '/draft-backup.js',
     '/account-pages.js',
     '/styles.css',
     '/manifest.json',
@@ -71,6 +72,8 @@
   }
 
   function hasUnsavedWork() {
+    const sendToast = document.getElementById('undoSendToast')
+    if (sendToast && !sendToast.hidden && /will send|sending…/i.test(sendToast.textContent||'')) return true
     const active = document.activeElement
     if (active && (active.matches?.('input, textarea, select, [contenteditable="true"]'))) {
       return true
@@ -129,6 +132,10 @@
   }
 
   async function applyUpdate() {
+    const toast = document.getElementById('undoSendToast')
+    if (toast && !toast.hidden && /will send|sending…/i.test(toast.textContent||'')) { alert('Wait until the email finishes sending, or undo the send before updating.'); return }
+    const compose = document.getElementById('composeModal')
+    if (compose && !compose.classList.contains('hidden')) { alert('Close your compose window to save your draft before updating.'); return }
     try {
       if ('caches' in window) {
         const keys = await caches.keys()
@@ -243,3 +250,4 @@
     }, 1200)
   })
 })()
+

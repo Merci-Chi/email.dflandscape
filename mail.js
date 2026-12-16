@@ -2,6 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createDraftBackup } from './draft-backup.js?v=20261215-durable-v2'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'
 const supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY)
@@ -94,6 +95,14 @@ const composeTo=document.getElementById('composeTo'),composeCc=document.getEleme
 const composeAttachmentInput=document.getElementById('composeAttachmentInput'),composeAttachmentList=document.getElementById('composeAttachmentList'),attachmentPreviewModal=document.getElementById('attachmentPreviewModal'),attachmentPreviewBody=document.getElementById('attachmentPreviewBody'),attachmentPreviewTitle=document.getElementById('attachmentPreviewTitle')
 let composeAttachments=[]
 let composeDirty=false,draftSaveTimer=null,composeOpenedFromDraft=false,composeMailboxBeforeChange=''
+let composeDraftRecord=null,restoringDraft=false,attachmentReads=0,activeSendingDraftId=null,composeLocalSaved=false,composeRequiresReview=false,sendInProgress=false,sendPreparing=false,providerDraftsMode=false
+let draftRows=[],draftListRequest=0,draftSyncTimer=null
+const draftBackup=createDraftBackup(supabase,session.user.id,{onStatus:(row,ok)=>{
+  if(composeDraftRecord?.version_id!==row.version_id||composeModal?.classList.contains('hidden'))return
+  if(composeDraftNote)composeDraftNote.textContent=ok
+    ?(composeLocalSaved?'Draft saved on device and server':'Server saved · device backup unavailable')
+    :(composeLocalSaved?'Saved on device · server backup pending':'Backup not confirmed · keep this window open')
+}})
 const mobileMenuBtn=document.getElementById('mobileMenuBtn'),mobileMenuClose=document.getElementById('mobileMenuClose'),mobileMenuOverlay=document.getElementById('mobileMenuOverlay'),mailSidebar=document.getElementById('mailSidebar')
 const manageEmailsLink=document.getElementById('manageEmailsLink')
 const bulkToolbar=document.getElementById('bulkToolbar'),bulkCount=document.getElementById('bulkCount'),bulkSelectAllBtn=document.getElementById('bulkSelectAllBtn'),headerSelectAllBtn=document.getElementById('headerSelectAllBtn')
@@ -311,81 +320,122 @@ function composeSendPayload(){
     }))
   }
 }
-function resetComposeAfterQueuedSend(payload){
-  rememberRecipients([payload.to,payload.cc,payload.bcc].join(','))
-  clearDraft(payload.mailbox_email)
+function hideComposeAfterBackup(){
+  clearTimeout(draftSaveTimer)
+  composeModal?.classList.add('hidden')
+  composeDraftRecord=null
+  composeDirty=false
+  composeLocalSaved=false
+  composeRequiresReview=false
+  // The actual outgoing snapshot and all attachments were saved before hiding.
   composeAttachments=[]
-  renderComposeAttachments()
   document.getElementById('composeForm')?.reset()
+  renderComposeAttachments()
   document.getElementById('ccRow')?.classList.add('hidden')
   document.getElementById('bccRow')?.classList.add('hidden')
-  composeModal?.classList.add('hidden')
+}
+function updateSendToast(text,undo=false,hideAfter=0){
+  const toast=document.getElementById('undoSendToast')
+  if(!toast)return
+  toast.querySelector('span').textContent=text
+  const btn=document.getElementById('undoSendBtn')
+  if(btn)btn.hidden=!undo
+  toast.hidden=false
+  if(hideAfter)setTimeout(()=>{if(toast.querySelector('span').textContent===text)toast.hidden=true},hideAfter)
+}
+async function reopenIfIdle(row){
+  if(composeModal?.classList.contains('hidden'))await openSavedDraft(row)
+  else updateSendToast('Message saved in Drafts. Open it there to continue.',false,6500)
+  if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
 }
 async function sendPendingUndoMessage(){
-  if(!pendingUndoPayload)return
-  const payload=pendingUndoPayload
+  if(!pendingUndoPayload||sendInProgress)return
+  const pending=pendingUndoPayload
   pendingUndoPayload=null
   clearTimeout(pendingUndoTimer)
   pendingUndoTimer=null
-
-  const toast=document.getElementById('undoSendToast')
-
+  sendInProgress=true
+  activeSendingDraftId=pending.row.draft_id
+  updateSendToast('Sending…',false)
+  let row=pending.row
+  let accepted=false
   try{
-    const result=await callMailFunction({action:'send',...payload})
-    // A newly sent message changes the server's Sent folder. Never display an old
-    // cached empty Sent folder after navigating back from the composer.
-    for(const key of sessionMailboxCache.keys()){
-      if(key.startsWith('ALL|Sent|')||key.includes('|Sent|'))sessionMailboxCache.delete(key)
+    const sending=draftBackup.mark(row,'sending')
+    row=sending.row
+    const localOK=await sending.local
+    if(!localOK||!await draftBackup.sync(row)){
+      const saved=draftBackup.mark(row,'draft')
+      await saved.local
+      void draftBackup.sync(saved.row)
+      updateSendToast('Not sent · draft preserved',false,6000)
+      await reopenIfIdle(saved.row)
+      return
     }
-    for(const key of Object.keys(localStorage)){
-      if(key.includes('Sent')&&key.includes('dfl'))localStorage.removeItem(key)
-    }
+    const result=await callMailFunction({action:'send',...pending.payload})
+    // Success means the SMTP service accepted it. Sent history is a separate concern.
+    if(result?.ok!==true)throw new Error('Delivery could not be confirmed.')
+    accepted=true
+    const sent=draftBackup.mark(row,'sent')
+    await sent.local
+    void draftBackup.sync(sent.row)
+    rememberRecipients([pending.payload.to,pending.payload.cc,pending.payload.bcc].join(','))
+    updateSendToast(result.sentCached===true?'Sent · backup retained':'Sent · history not confirmed; backup retained',false,6000)
+    for(const key of sessionMailboxCache.keys())if(key.startsWith('ALL|Sent|')||key.includes('|Sent|'))sessionMailboxCache.delete(key)
+    try{for(const key of Object.keys(localStorage))if(key.includes('Sent')&&key.includes('dfl'))localStorage.removeItem(key)}catch{}
     clearFullSearchCache()
-    if(activeFolder==='Sent')await refreshMailboxKeepingSelection()
-    if(result?.sentCached!==true){
-      console.error('Mail delivery succeeded but saving its Supabase Sent record was not confirmed.',result)
-      alert('Email was sent, but the Sent history could not be confirmed as saved. Please contact the administrator.')
-    }
-    if(result?.sentSaved===false)console.warn('Hostinger Sent copy was not saved; Supabase Sent status is reported separately.')
-    if(toast){
-      toast.querySelector('span').textContent=result?.sentCached===true?'Sent · saved to Sent':'Sent · history not confirmed'
-      setTimeout(()=>toast.hidden=true,1400)
-    }
+    if(activeFolder==='Sent')void refreshMailboxKeepingSelection().catch(()=>{})
+    if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
   }catch(error){
-    if(toast){
-      toast.querySelector('span').textContent='Unable to send.'
-      setTimeout(()=>toast.hidden=true,2200)
-    }
-    alert(error?.message||'Unable to send email.')
-  }
+    if(accepted){updateSendToast('Sent · backup retained; check Sent history',false,6000);return}
+    const saved=draftBackup.mark(row,'delivery_unknown')
+    await saved.local
+    void draftBackup.sync(saved.row)
+    updateSendToast('Delivery unconfirmed · draft preserved',false,9000)
+    await reopenIfIdle(saved.row)
+    if(composeDraftRecord?.draft_id===saved.row.draft_id&&composeDraftNote)composeDraftNote.textContent='Delivery unconfirmed. Check Hostinger Sent before retrying.'
+    alert('Delivery could not be confirmed. Your message is saved in Drafts. Check Hostinger Sent before retrying. '+(error?.message||''))
+  }finally{sendInProgress=false;activeSendingDraftId=null}
 }
-function queueUndoSend(){
+async function queueUndoSend(){
+  if(attachmentReads)throw new Error('Wait until attachments finish loading and backing up.')
+  if(pendingUndoPayload||sendInProgress||sendPreparing)throw new Error('Another message is already being prepared or sent.')
   const payload=composeSendPayload()
   if(!payload.to&&!payload.cc&&!payload.bcc)throw new Error('Enter at least one recipient.')
-
-  pendingUndoPayload=payload
-  resetComposeAfterQueuedSend(payload)
-
-  const toast=document.getElementById('undoSendToast')
-  if(toast){
-    toast.querySelector('span').textContent='Email will send in 7 seconds.'
-    toast.hidden=false
-  }
-
-  clearTimeout(pendingUndoTimer)
-  pendingUndoTimer=setTimeout(sendPendingUndoMessage,7000)
+  sendPreparing=true
+  const form=document.getElementById('composeForm')
+  // Prevent editing or closing while recording the exact send snapshot.
+  const controls=[...(form?.querySelectorAll('input,textarea,select,button')||[])].filter(x=>!x.disabled)
+  controls.forEach(x=>x.disabled=true)
+  try{
+    const created=saveDraftNow()
+    if(!created||!await created.local||!await draftBackup.sync(created.row))throw new Error('Draft backup not yet confirmed on both device and server. Message has not been sent. Keep this window open and reconnect.')
+    const queued=draftBackup.mark(created.row,'queued')
+    composeDraftRecord=queued.row
+    if(!await queued.local||!await draftBackup.sync(queued.row)){
+      const recovered=draftBackup.mark(queued.row,'draft')
+      composeDraftRecord=recovered.row
+      await recovered.local
+      void draftBackup.sync(recovered.row)
+      throw new Error('Could not safely queue this message. The draft has been preserved.')
+    }
+    pendingUndoPayload={payload,row:queued.row}
+    hideComposeAfterBackup()
+    updateSendToast('Email will send in 7 seconds.',true)
+    clearTimeout(pendingUndoTimer)
+    pendingUndoTimer=setTimeout(sendPendingUndoMessage,7000)
+  }finally{controls.forEach(x=>x.disabled=false);sendPreparing=false}
 }
-function undoPendingSend(){
+async function undoPendingSend(){
   if(!pendingUndoPayload)return
   clearTimeout(pendingUndoTimer)
   pendingUndoTimer=null
+  const pending=pendingUndoPayload
   pendingUndoPayload=null
-
-  const toast=document.getElementById('undoSendToast')
-  if(toast){
-    toast.querySelector('span').textContent='Send cancelled.'
-    setTimeout(()=>toast.hidden=true,1400)
-  }
+  const saved=draftBackup.mark(pending.row,'draft')
+  await saved.local
+  void draftBackup.sync(saved.row)
+  updateSendToast('Send cancelled · draft restored',false,5000)
+  await reopenIfIdle(saved.row)
 }
 
 async function callMailFunction(payload){
@@ -394,7 +444,7 @@ async function callMailFunction(payload){
 
   const controller=new AbortController()
   const slowAction=['get','get_attachment','send','move','delete','archive'].includes(String(payload?.action||''))
-  const timeoutMs=slowAction?20000:10000
+  const timeoutMs=payload?.action==='send'?120000:(slowAction?20000:10000)
   const timer=setTimeout(()=>controller.abort(),timeoutMs)
 
   try{
@@ -420,7 +470,7 @@ async function callMailFunction(payload){
     return result.data
   }catch(error){
     if(error?.name==='AbortError'){
-      throw new Error('Mail server timed out after 20 seconds. The mailbox connection or Edge Function is not responding.')
+      throw new Error('Mail server timed out after '+(timeoutMs/1000)+' seconds. The delivery status may be unconfirmed.')
     }
     throw error
   }finally{
@@ -981,6 +1031,7 @@ async function loadFullMailboxHeaders(){
 
 async function loadMessages({reset=true,force=false}={}){
   if(!activeAccount)return
+  if(activeFolder==='Drafts'&&!providerDraftsMode)return renderSavedDraftList()
 
   const query=(searchInput?.value||'').trim()
   const requestId=++searchRequestId
@@ -1217,6 +1268,7 @@ function messageUid(keyOrUid){
 }
 
 function renderMessages(){
+  if(activeFolder==='Drafts'&&!providerDraftsMode){void renderSavedDraftList();return}
   saveSessionMailboxCache()
   const threads=groupedMessages()
   messageList.innerHTML=threads.length?threads.map(thread=>{
@@ -1468,12 +1520,13 @@ async function addComposeFiles(files){
     alert('Attachments can total up to 12 MB per email.')
     return
   }
+  attachmentReads+=1
   try{
     const converted=await Promise.all(incoming.map(fileToAttachment))
     composeAttachments.push(...converted)
     renderComposeAttachments()
     scheduleDraftSave()
-  }catch(error){alert(error.message||'Unable to add attachment.')}
+  }catch(error){alert(error.message||'Unable to add attachment.')}finally{attachmentReads-=1}
 }
 function attachmentPreviewHtml(a){
   const type=String(a.mimeType||'').toLowerCase()
@@ -1793,7 +1846,7 @@ function renderReader(){
   readerPanel.classList.remove('mobile-open')
   readerPanel.innerHTML='<div class="empty-reader"><strong>Select an email</strong><span>Choose a message to read it here.</span></div>'
 }
-function renderComposeAccounts(){if(composeFrom)composeFrom.innerHTML=accounts.map(a=>`<option value="${esc(a.email)}" ${activeAccount?.email===a.email?'selected':''}>${esc(a.email)}</option>`).join('')}
+function renderComposeAccounts(){const previous=composeFrom?.value;if(composeFrom){composeFrom.innerHTML=accounts.map(a=>`<option value="${esc(a.email)}" ${activeAccount?.email===a.email?'selected':''}>${esc(a.email)}</option>`).join('');if(previous&&!composeModal?.classList.contains('hidden')&&accounts.some(a=>a.email===previous))composeFrom.value=previous}}
 
 
 const dflSignatureLogo="https://raw.githubusercontent.com/Merci-Chi/DFLandscape/main/images/text.png"
@@ -1849,12 +1902,9 @@ function appendSignature(body='',mailbox=composeFrom?.value||activeAccount?.emai
   if(clean.includes(signature))return clean
   return clean?`${clean}\n\n-- \n${signature}`:`-- \n${signature}`
 }
-function draftKey(mailbox=composeFrom?.value||activeAccount?.email||''){
-  return `dfl_email_draft_v1:${session.user.id}:${mailbox||'default'}`
-}
 function currentDraft(){
   return {
-    from:composeFrom?.value||'',
+    from:composeFrom?.value||activeAccount?.email||'',
     to:composeTo?.value||'',
     cc:composeCc?.value||'',
     bcc:composeBcc?.value||'',
@@ -1865,73 +1915,108 @@ function currentDraft(){
   }
 }
 function draftHasContent(draft=currentDraft()){
-  return [draft.to,draft.cc,draft.bcc,draft.subject,draft.body].some(v=>String(v||'').trim())
+  return [draft.to,draft.cc,draft.bcc,draft.subject,draft.body].some(v=>String(v||'').trim())||composeAttachments.length>0
 }
 function saveDraftNow(){
-  if(!composeModal||composeModal.classList.contains('hidden'))return
+  if(restoringDraft||!composeModal||composeModal.classList.contains('hidden'))return null
   const draft=currentDraft()
-  if(draftHasContent(draft)){
-    localStorage.setItem(draftKey(draft.from),JSON.stringify({...draft,saved_at:new Date().toISOString()}))
-    if(composeDraftNote)composeDraftNote.textContent='Draft saved'
-  }else{
-    localStorage.removeItem(draftKey(draft.from))
-    if(composeDraftNote)composeDraftNote.textContent=''
-  }
+  if(!draft.from||(!composeDraftRecord&&!draftHasContent(draft)))return null
+  const status=composeRequiresReview?'delivery_unknown':'draft'
+  const created=draftBackup.create(draft,composeAttachments,composeDraftRecord,status)
+  composeDraftRecord=created.row
+  composeDirty=true
+  composeLocalSaved=false
+  if(composeDraftNote)composeDraftNote.textContent='Saving draft…'
+  created.local.then(ok=>{
+    if(composeDraftRecord?.version_id!==created.row.version_id)return
+    composeLocalSaved=ok
+    composeDirty=!ok
+    if(composeDraftNote)composeDraftNote.textContent=ok
+      ?(draftBackup.isSynced(created.row)?'Draft saved on device and server':'Saved on device · syncing to server…')
+      :(draftBackup.isSynced(created.row)?'Server saved · device backup unavailable':'Device backup unavailable · saving to server…')
+  })
+  return created
 }
 function scheduleDraftSave(){
-  composeDirty=true
-  if(composeDraftNote)composeDraftNote.textContent='Saving draft…'
+  if(restoringDraft)return
+  // The text is written locally on every input, not after a debounce.
+  const created=saveDraftNow()
+  if(!created)return
   clearTimeout(draftSaveTimer)
-  draftSaveTimer=setTimeout(()=>{saveDraftNow();composeDirty=false},450)
+  draftSaveTimer=setTimeout(()=>{void draftBackup.sync(created.row)},350)
 }
-function clearDraft(mailbox=composeFrom?.value||activeAccount?.email||''){
-  localStorage.removeItem(draftKey(mailbox))
-  composeDirty=false
-  if(composeDraftNote)composeDraftNote.textContent=''
+function finishDraftBackup(){
+  const created=saveDraftNow()
+  if(created){clearTimeout(draftSaveTimer);void draftBackup.sync(created.row)}
+  void draftBackup.flush()
 }
-function restoreDraft(mailbox=composeFrom?.value||activeAccount?.email||''){
-  try{
-    const raw=localStorage.getItem(draftKey(mailbox))
-    if(!raw)return false
-    const draft=JSON.parse(raw)
-    if(composeTo)composeTo.value=draft.to||''
-    if(composeCc)composeCc.value=draft.cc||''
-    if(composeBcc)composeBcc.value=draft.bcc||''
-    if(composeSubject)composeSubject.value=draft.subject||''
-    if(composeBody)composeBody.value=draft.body||''
-    composerKind=draft.composer_kind||'new'
-    selectComposeSignature(draft.signature_id||'')
-    if(draft.cc)document.getElementById('ccRow')?.classList.remove('hidden')
-    if(draft.bcc)document.getElementById('bccRow')?.classList.remove('hidden')
-    if(composeDraftNote)composeDraftNote.textContent='Draft restored'
-    composeOpenedFromDraft=true
-    return true
-  }catch{return false}
-}
-async function openNewComposer(){
-  await fetchUserSignatures()
+function resetComposer(){
+  restoringDraft=true
+  document.getElementById('composeForm')?.reset()
   renderComposeAccounts()
   if(composeFrom&&activeAccount)composeFrom.value=activeAccount.email
-  composeOpenedFromDraft=false
+  composeAttachments=[]
+  composeDraftRecord=null
+  composeLocalSaved=false
+  composeRequiresReview=false
   composerKind='new'
+  composeOpenedFromDraft=false
+  composeDirty=false
+  document.getElementById('ccRow')?.classList.add('hidden')
+  document.getElementById('bccRow')?.classList.add('hidden')
+  renderComposeAttachments()
+  if(composeDraftNote)composeDraftNote.textContent=''
+  const status=document.getElementById('composeStatus');if(status)status.textContent=''
+  restoringDraft=false
+}
+async function openSavedDraft(row){
+  if(sendPreparing||attachmentReads)return
+  if(pendingUndoPayload?.row?.draft_id===row.draft_id||activeSendingDraftId===row.draft_id){alert('This message is still queued or sending. Wait for the result, or use Undo if available.');return}
+  if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
+  if(!accounts.some(a=>a.email.toLowerCase()===row.mailbox_email.toLowerCase())){alert('This mailbox is not currently available. The backup remains saved.');return}
+  let attachments=[],copyOnly=row.status==='sent'
+  try{attachments=await draftBackup.restoreAttachments(row)}
+  catch(error){
+    if(!confirm(error.message+' The original backup will not be changed. Open a new text-only copy?'))return
+    copyOnly=true
+  }
+  resetComposer()
+  restoringDraft=true
+  const draft=row.payload
+  composeDraftRecord=copyOnly?null:row
+  composeRequiresReview=['queued','sending','delivery_unknown'].includes(row.status)
+  if(composeFrom)composeFrom.value=row.mailbox_email
+  for(const [el,value] of [[composeTo,draft.to],[composeCc,draft.cc],[composeBcc,draft.bcc],[composeSubject,draft.subject],[composeBody,draft.body]])if(el)el.value=value||''
+  composerKind=draft.composer_kind||'new'
+  selectComposeSignature(draft.signature_id||'')
+  composeAttachments=attachments
+  renderComposeAttachments()
+  if(draft.cc)document.getElementById('ccRow')?.classList.remove('hidden')
+  if(draft.bcc)document.getElementById('bccRow')?.classList.remove('hidden')
   composeModal?.classList.remove('hidden')
   closeMobileMenu()
-  const restored=restoreDraft()
-  if(!restored){
-    document.getElementById('composeForm')?.reset()
-    composeAttachments=[]
-    renderComposeAttachments()
-    renderComposeAccounts()
-    if(composeFrom&&activeAccount)composeFrom.value=activeAccount.email
-    if(composeBody)composeBody.value=''
-    defaultComposeSignature('new')
-  }
+  composeOpenedFromDraft=true
+  restoringDraft=false
+  scheduleDraftSave()
+  if(composeDraftNote&&composeRequiresReview)composeDraftNote.textContent='Previous delivery unconfirmed · verify Sent before retrying.'
+  setTimeout(()=>composeBody?.focus(),50)
+}
+async function openNewComposer(){
+  if(sendPreparing)return
+  if(!composeModal?.classList.contains('hidden'))return
+  // Do not block composing on a network request when offline.
+  resetComposer()
+  composeModal?.classList.remove('hidden')
+  closeMobileMenu()
+  defaultComposeSignature('new')
+  void fetchUserSignatures()
   setTimeout(()=>composeTo?.focus(),50)
 }
 async function setComposeValues({to='',cc='',bcc='',subject='',body='',attachments=[]}={}){
-  await fetchUserSignatures()
-  renderComposeAccounts()
-  if(composeFrom&&activeAccount)composeFrom.value=activeAccount.email
+  if(sendPreparing)return
+  if(!composeModal?.classList.contains('hidden')&&!await closeComposeSafely())return
+  resetComposer()
+  restoringDraft=true
   if(composeTo)composeTo.value=to
   if(composeCc)composeCc.value=cc
   if(composeBcc)composeBcc.value=bcc
@@ -1943,12 +2028,33 @@ async function setComposeValues({to='',cc='',bcc='',subject='',body='',attachmen
   renderComposeAttachments()
   if(cc)document.getElementById('ccRow')?.classList.remove('hidden')
   if(bcc)document.getElementById('bccRow')?.classList.remove('hidden')
-  composeOpenedFromDraft=false
-  composeDirty=true
   composeModal?.classList.remove('hidden')
+  restoringDraft=false
   closeMobileMenu()
   scheduleDraftSave()
   setTimeout(()=>composeBody?.focus(),50)
+}
+async function renderSavedDraftList(){
+  const request=++draftListRequest
+  if(activeFolder!=='Drafts'||providerDraftsMode)return
+  mailboxHeading.textContent='Drafts & recovery'
+  mailboxAddress.textContent='Saved on your device and private server backups'
+  selectionMode=false;selectedIds.clear();currentMessages=[];updateBulkToolbar();updateLoadMore()
+  const {rows,connected}=await draftBackup.list()
+  if(request!==draftListRequest||activeFolder!=='Drafts'||providerDraftsMode)return
+  const q=(searchInput?.value||'').trim().toLowerCase()
+  const allowed=new Set(accounts.map(a=>a.email.toLowerCase()))
+  draftRows=rows.filter(row=>allowed.has(row.mailbox_email.toLowerCase())&&[row.payload.subject,row.payload.to,row.payload.body,row.mailbox_email].some(v=>!q||String(v||'').toLowerCase().includes(q)))
+  if(mailSort?.value==='oldest')draftRows.reverse()
+  const titles={draft:'Draft',queued:'Queued / interrupted',sending:'Delivery unconfirmed',delivery_unknown:'Delivery unconfirmed',sent:'Sent backup'}
+  messageList.innerHTML='<div style="padding:12px 16px"><button type="button" id="openProviderDrafts" class="icon-btn">Mail server drafts</button><p style="margin:8px 0 0;font-size:13px">'+(connected?'Private server recovery available.':'Offline or server unavailable. Showing saved device copies.')+'</p></div>'+
+    (draftRows.length?draftRows.map(row=>'<button class="message-row" style="display:block;width:100%;padding:12px 16px;text-align:left;border-bottom:1px solid #dfe6df" data-draft-id="'+esc(row.draft_id)+'"><span class="sender">'+esc(row.payload.to||'(No recipient)')+' · '+esc(titles[row.status]||row.status)+'</span><span class="time">'+esc(formatDate(row.saved_at))+'</span><span class="subject">'+esc(row.payload.subject||'(No subject)')+'</span><span class="snippet">'+esc(row.mailbox_email)+' · '+esc(String(row.payload.body||'').slice(0,120))+'</span></button>').join(''):'<div class="empty-reader" style="height:220px"><strong>No saved drafts</strong><span>New drafts will be backed up here automatically.</span></div>')
+  messageList.querySelectorAll('[data-draft-id]').forEach(btn=>btn.onclick=()=>{const row=draftRows.find(r=>r.draft_id===btn.dataset.draftId);if(row)void openSavedDraft(row)})
+  document.getElementById('openProviderDrafts')?.addEventListener('click',()=>{
+    providerDraftsMode=true
+    clearFullSearchCache()
+    void loadMessages({reset:true,force:true})
+  })
 }
 function replySubject(subject=''){
   return /^re:/i.test(subject)?subject:`Re: ${subject||'(No subject)'}`
@@ -2230,6 +2336,7 @@ async function refreshMailboxKeepingSelection(){
 
 document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',async()=>{
   activeFolder=btn.dataset.folder||'Inbox'
+  providerDraftsMode=false
   allInboxesMode=activeFolder==='Inbox'||activeFolder==='Sent'
   clearFullSearchCache()
   activeMessageId=null
@@ -2242,7 +2349,7 @@ document.querySelectorAll('.folder').forEach(btn=>btn.addEventListener('click',a
   mailboxHeading.textContent=folderHeading()
   mailboxAddress.textContent=folderAddress()
 
-  if(activeFolder!=='Sent'&&restoreSessionMailboxCache()){
+  if(activeFolder!=='Sent'&&activeFolder!=='Drafts'&&restoreSessionMailboxCache()){
     await loadSnoozedState()
     renderMessages()
     updateLoadMore()
@@ -2282,10 +2389,18 @@ window.addEventListener('popstate',async()=>{
 document.getElementById('refreshBtn')?.addEventListener('click',refreshMailboxKeepingSelection)
 document.getElementById('composeBtn')?.addEventListener('click',openNewComposer)
 
-function closeComposeSafely(){
-  saveDraftNow()
-  if(composeDirty&&draftHasContent()&&!confirm('Close this message? Your draft is saved and can be restored later.'))return
+async function closeComposeSafely(){
+  if(sendPreparing||attachmentReads){alert('Please wait for the message or attachments to finish saving.');return false}
+  const created=saveDraftNow()
+  if(created){
+    clearTimeout(draftSaveTimer)
+    const ok=await created.local
+    void draftBackup.sync(created.row)
+    if(!ok){alert('The device draft backup could not be confirmed. Keep the composer open while it syncs to the server.');return false}
+  }
   composeModal?.classList.add('hidden')
+  if(activeFolder==='Drafts'&&!providerDraftsMode)void renderSavedDraftList()
+  return true
 }
 document.getElementById('closeCompose')?.addEventListener('click',closeComposeSafely)
 
@@ -2297,17 +2412,8 @@ document.getElementById('closeAttachmentPreview')?.addEventListener('click',()=>
 attachmentPreviewModal?.addEventListener('click',e=>{if(e.target===attachmentPreviewModal)attachmentPreviewModal.classList.add('hidden')})
 
 ;[composeTo,composeCc,composeBcc,composeSubject,composeBody].forEach(el=>el?.addEventListener('input',scheduleDraftSave))
-composeFrom?.addEventListener('focus',()=>{composeMailboxBeforeChange=composeFrom.value})
-composeFrom?.addEventListener('change',()=>{
-  if(composeMailboxBeforeChange&&draftHasContent()){
-    const draft=currentDraft()
-    localStorage.setItem(draftKey(composeMailboxBeforeChange),JSON.stringify({...draft,from:composeMailboxBeforeChange,saved_at:new Date().toISOString()}))
-  }
-  composeMailboxBeforeChange=composeFrom.value
-  // Signatures are user-owned and independent of sender mailbox.
-  scheduleDraftSave()
-})
-
+composeFrom?.addEventListener('change',scheduleDraftSave)
+ 
 document.getElementById('composeForm')?.addEventListener('submit',async e=>{
   e.preventDefault()
   const status=document.getElementById('composeStatus')
@@ -2318,7 +2424,8 @@ document.getElementById('composeForm')?.addEventListener('submit',async e=>{
       status.textContent='Send cancelled.'
       return
     }
-    queueUndoSend()
+    if(composeRequiresReview&&!confirm('The previous delivery is unconfirmed. Have you checked Hostinger Sent and confirmed this is safe to send again?')){status.textContent='Draft preserved.';return}
+    await queueUndoSend()
     status.textContent=''
   }catch(err){
     status.textContent=err.message||'Unable to send.'
@@ -2327,7 +2434,15 @@ document.getElementById('composeForm')?.addEventListener('submit',async e=>{
 
 document.getElementById('undoSendBtn')?.addEventListener('click',undoPendingSend)
 
-document.querySelector('.signout')?.addEventListener('click',async e=>{e.preventDefault();await supabase.auth.signOut();location.replace('index.html')})
+document.querySelector('.signout')?.addEventListener('click',async e=>{
+  e.preventDefault()
+  if(sendInProgress||sendPreparing||attachmentReads){alert('Please wait for sending or attachment backup to finish.');return}
+  if(pendingUndoPayload){alert('Please undo the queued send or wait until sending finishes before signing out.');return}
+  const created=saveDraftNow()
+  if(created){if(!await created.local){alert('Draft is not safely stored on this device. Keep the composer open.');return}await draftBackup.sync(created.row)}
+  void draftBackup.flush()
+  await supabase.auth.signOut();location.replace('index.html')
+})
 
 
 function normalizeAddressToken(value=''){
@@ -2376,10 +2491,15 @@ wireRecipientAutocomplete(composeBcc,document.getElementById('bccSuggestions'))
 
 window.addEventListener('beforeunload',e=>{
   if(composeModal&&!composeModal.classList.contains('hidden')&&draftHasContent()){
-    saveDraftNow()
-    e.preventDefault()
-    e.returnValue=''
+    finishDraftBackup()
+    if(!composeLocalSaved){e.preventDefault();e.returnValue=''}
   }
+})
+window.addEventListener('pagehide',finishDraftBackup)
+window.addEventListener('blur',finishDraftBackup)
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)finishDraftBackup()
+  else void draftBackup.flush()
 })
 
 function isMobileMenuMode(){return window.matchMedia('(max-width:650px)').matches}
@@ -2502,8 +2622,8 @@ document.addEventListener('touchend',async()=>{
   }
 },{passive:true})
 
-window.addEventListener('online',async()=>{updateNetworkBanner();await loadMessages({reset:true});startBackgroundMailChecks()})
+window.addEventListener('online',async()=>{updateNetworkBanner();void draftBackup.flush();await loadMessages({reset:true});startBackgroundMailChecks()})
 window.addEventListener('offline',updateNetworkBanner)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)checkForNewMail()})
 updateNetworkBanner()
-renderReader();await loadAccounts()
+await draftBackup.init();void draftBackup.flush();draftSyncTimer=setInterval(()=>{if(navigator.onLine)void draftBackup.flush()},5000);renderReader();await loadAccounts()

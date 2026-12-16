@@ -1,8 +1,9 @@
-const CACHE_NAME = 'dfl-email-icons-20261008-1'
+const CACHE_NAME = 'dfl-email-durable-drafts-20261215-v2'
 const APP_SHELL = [
   '/styles.css',
   '/app.js',
   '/mail.js',
+  '/draft-backup.js',
   '/account-pages.js',
   '/manifest.json',
   '/favicons/android-chrome-192x192.png',
@@ -163,3 +164,4 @@ self.addEventListener('push', event => {
     )
   )
 })
+
