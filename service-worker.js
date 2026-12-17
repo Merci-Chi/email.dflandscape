@@ -1,6 +1,8 @@
-const CACHE_NAME = 'dfl-email-2026.12.17.1'
+const CACHE_NAME = 'dfl-email-2026.12.17.2'
 const APP_SHELL = [
   '/styles.css',
+  '/viewport-lock.css',
+  '/viewport-lock.js',
   '/mail-reader.css',
   '/mobile.css',
   '/app.js',

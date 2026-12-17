@@ -2,7 +2,7 @@
 // Replace the existing account bootstrap/callMailFunction usage with this version,
 // or use this file as a full replacement if your current UI element IDs match mail.html.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.17.1'
+import { mountEmail, plainEmail } from './email-renderer.js?v=2026.12.17.2'
 import { createDraftBackup } from './draft-backup.js?v=20261215-hostinger-v4'
 const SUPABASE_URL='https://wfxuxrvygyzonkflpwoq.supabase.co'
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_e2h4t8AvCobzftt36UrDbw_NJGq8qlJ'

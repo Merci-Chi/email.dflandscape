@@ -1,6 +1,6 @@
 /* Shared reader only. Untrusted content is isolated in email-renderer.js. */
 .mailbox-address-compact,.source-mailbox-compact{display:none}
-.email-frame-viewport{position:relative;display:block;width:100%;min-width:0;max-width:100%;height:80px;overflow:hidden;background:#fff;white-space:normal;touch-action:pan-x pan-y pinch-zoom}
+.email-frame-viewport{position:relative;display:block;width:100%;min-width:0;max-width:100%;height:80px;overflow:hidden;background:#fff;white-space:normal;touch-action:pan-x pan-y}
 .email-frame-viewport.original-size{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .safe-email-frame{display:block;width:100%;height:80px;border:0;background:#fff;max-width:none!important;min-width:0;transform-origin:top left;box-sizing:border-box}
 .email-view-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 12px;white-space:normal}

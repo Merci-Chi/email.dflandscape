@@ -1,0 +1,32 @@
+/* Keep page gestures at the normal scale. Native scrolling remains enabled.
+   The email viewer's explicit Original size / Fit controls remain available. */
+html,body,
+.email-frame-viewport,.safe-email-frame{
+  touch-action:pan-x pan-y;
+}
+@media(max-width:950px) and (pointer:coarse), (max-width:650px){
+  html,body,button,a,input,select,textarea,[contenteditable="true"]{
+    touch-action:pan-x pan-y;
+  }
+  /* iOS Safari zooms on focus when editable controls are smaller than 16px.
+     This includes the signature name, font selector and rich-text editor. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
+  select,textarea,[contenteditable="true"]{
+    font-size:16px!important;
+  }
+}
+/* Prevent Settings' grid from becoming wider than the phone, which can also
+   cause Safari to change the initial scale on navigation. Keep wide signature
+   tables scrollable inside the editor instead of widening the entire page. */
+@media(max-width:650px){
+  .account-shell,.account-shell .account-page-main,.account-card,
+  .account-form,.account-form label,.signature-manager,.signature-manager>*{
+    min-width:0;
+    max-width:100%;
+  }
+  .account-form,.signature-manager{grid-template-columns:minmax(0,1fr)}
+  .signature-manager-top label{min-width:min(200px,100%)}
+  .signature-manager select,.signature-manager input,.account-form select,.account-form input{min-width:0;max-width:100%}
+  .signature-toolbar label{min-width:0;max-width:100%;flex-wrap:wrap}
+  .signature-rich-editor,.signature-email-preview{min-width:0;max-width:100%;overflow-x:auto}
+}

@@ -80,7 +80,7 @@
   #composeForm .compose-action-buttons{display:grid;grid-template-columns:1fr 1.35fr 1fr;width:100%;gap:6px}
   #composeForm .compose-action-buttons button{padding:9px 5px!important;min-height:48px;font-size:13px;white-space:normal}
   .email-fullscreen-head button{width:auto;padding:8px 10px}
-  .notification-topbar-btn{touch-action:manipulation}
+  .notification-topbar-btn{touch-action:pan-x pan-y}
   .mail-page .undo-send-toast{width:calc(100% - 24px);bottom:max(12px,env(safe-area-inset-bottom));z-index:150}
   .mail-page:has(.reader-panel.mobile-open) .undo-send-toast{bottom:calc(var(--phone-toolbar) + 8px)}
 }
@@ -128,7 +128,7 @@
 /* A phone has one unobstructed reading screen; the action bar is independent
    of the sender's email dimensions and remains above the home indicator. */
 @media(max-width:650px), (max-width:950px) and (pointer:coarse) and (max-height:600px){
-  html:has(body.mail-page),body.mail-page{touch-action:pan-x pan-y pinch-zoom}
+  html:has(body.mail-page),body.mail-page{touch-action:pan-x pan-y}
   .mailbox-address-full,.source-mailbox-full{display:none}
   .mailbox-address-compact,.source-mailbox-compact{display:inline}
   .source-mailbox-compact{font-weight:750;text-transform:capitalize;color:#45634b}
