@@ -415,11 +415,14 @@ if(userSigEditor&&userSigSelect){
 
  function sigBrandTemplate(person){
    const name=person==='Don White'?'Don White':(displayName||'Your Name')
-   const brandLogo='https://raw.githubusercontent.com/Merci-Chi/DFLandscape/main/images/text.png'
+   // Don uses the current website emblem, in PNG format for email-client compatibility.
+   const isDon=person==='Don White'
+   const brandLogo=isDon?'https://email.dflandscape.com/images/dfl-signature-logo.png':'https://raw.githubusercontent.com/Merci-Chi/DFLandscape/main/images/text.png'
+   const logoWidth=isDon?110:155
    const safeName=esc(name)
    return '<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif">'+
      '<tbody><tr><td style="vertical-align:top;padding-right:18px">'+
-     '<img src="'+brandLogo+'" alt="Desert Forest Landscape" width="155" style="width:155px;max-width:155px;height:auto"></td>'+
+     '<img src="'+brandLogo+'" alt="Desert Forest Landscape" width="'+logoWidth+'" style="width:'+logoWidth+'px;max-width:'+logoWidth+'px;height:auto"></td>'+
      '<td style="vertical-align:top;padding-left:14px;border-left:3px solid #387a50">'+
      '<strong style="font-size:18px;color:#173f29">'+safeName+'</strong><br>'+
      '<span style="font-size:13px;color:#355a43">Desert Forest Landscape</span><br>'+

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dfl-email-2026.12.16.4'
+const CACHE_NAME = 'dfl-email-2026.12.17.1'
 const APP_SHELL = [
   '/styles.css',
   '/mail-reader.css',
